@@ -231,3 +231,46 @@ def test_sparse_attention_is_kept_when_inner_layout_does_not_match(comfy):
     # Mismatched inner layout (11 tokens): Keystone Attention skips the call, so sparse attention stays on.
     run_call(11)
     assert seen_attention == [None, "sparse_producer"]
+
+
+def test_keystone_attention_pauses_malloc_graph_for_cached_index_lifecycle(comfy, monkeypatch):
+    events: list[str] = []
+
+    class _PauseScope:
+        def __enter__(self):
+            events.append("enter")
+
+        def __exit__(self, *_args):
+            events.append("exit")
+
+    monkeypatch.setattr(ka, "_pause_malloc_graph", lambda: _PauseScope())
+
+    patched = ka.install_keystone_attention(_h3_model(), blocks=(31,))
+    held = torch.ones(1, 1, 4, 4, 4)
+    held[:, :, 0] = 0.0
+    held[:, :, 1] = 0.2
+    layout = types.SimpleNamespace(seq_len=19, segments=[(0, 3, "text"), (3, 19, "video")])
+    topts = {
+        "minimax_h3_layout": layout,
+        "patches_replace": {
+            "dit": {
+                ("double_block", 31): lambda args, extra: extra["original_block"](args)
+            }
+        },
+    }
+
+    def executor(x, timestep, context, transformer_options, **_kwargs):
+        block_fn = transformer_options["patches_replace"]["dit"][("double_block", 31)]
+        block_fn(
+            {"img": torch.zeros(19, 32), "transformer_options": transformer_options},
+            {"original_block": lambda a: a},
+        )
+        assert transformer_options[ka.KEY]["cache"]
+        return x
+
+    patched.wrappers[ka.KEY](
+        executor, [torch.zeros(1, 24, 4, 4, 4), torch.zeros(1, 32, 2, 10)], None, None, topts, denoise_mask=held
+    )
+    assert topts[ka.KEY]["cache"] == {}
+    # Paused for keystone_rows, for cached index allocation, and for finally cleanup.
+    assert events == ["enter", "exit", "enter", "exit", "enter", "exit"]

@@ -21,6 +21,7 @@ Per attention call, per token, per head, exact:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import types
 from typing import Any, Callable
@@ -29,6 +30,16 @@ import torch
 import torch.nn.functional as F
 
 LOGGER = logging.getLogger("easy_media.h3_anchor")
+
+
+def _pause_malloc_graph() -> Any:
+    """Allocate and release cross-block index tensors outside ComfyUI's aimdo malloc_graph."""
+    try:
+        import comfy.model_prefetch
+
+        return comfy.model_prefetch.pause_malloc_graph()
+    except (ImportError, AttributeError):
+        return contextlib.nullcontext()
 
 KEY = "easy_media_h3_keystone_attention"
 # A weight on the keystone: each keystone token counts this many times when the shared part is
@@ -246,8 +257,9 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
         found = None
         for start, end, kind in layout.segments:
             if kind == "video" and state["key"].numel() == end - start:
-                found = ((torch.nonzero(state["key"]).flatten() + start).to(device),
-                         (torch.nonzero(state["context"]).flatten() + start).to(device))
+                with _pause_malloc_graph():
+                    found = ((torch.nonzero(state["key"]).flatten() + start).to(device),
+                             (torch.nonzero(state["context"]).flatten() + start).to(device))
                 break
         state["cache"][cache_key] = found
         if found is None and not noted["layout"]:
@@ -304,7 +316,8 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
         state: dict[str, Any] = {"key": None, "context": None, "cache": {}}
         try:
             video = x[0] if isinstance(x, (list, tuple)) else x
-            rows = keystone_rows(kwargs.get("denoise_mask"), tuple(video.shape), slots)
+            with _pause_malloc_graph():
+                rows = keystone_rows(kwargs.get("denoise_mask"), tuple(video.shape), slots)
             if rows is not None:
                 state["key"], state["context"] = rows
         except (AttributeError, IndexError, RuntimeError, TypeError, ValueError) as error:
@@ -315,7 +328,12 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
                 keep_dense(transformer_options)
             except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as error:
                 LOGGER.warning("Keystone attention: could not keep blocks off sparse attention (%s)", error)
-        return executor(x, timestep, context, transformer_options, *args, **kwargs)
+        try:
+            return executor(x, timestep, context, transformer_options, *args, **kwargs)
+        finally:
+            if state["cache"]:
+                with _pause_malloc_graph():
+                    state["cache"].clear()
 
     patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, KEY, wrapper)
 
