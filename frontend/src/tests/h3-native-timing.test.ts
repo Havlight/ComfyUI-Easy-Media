@@ -24,10 +24,10 @@ describe('shared H3 native timing contract', () => {
     const strict = reconcileH3NativeTimeline(input)
     expect(strict.tracks[0].segments.map((s) => [s.start_frame, s.end_frame])).toEqual([[0, 243], [243, 481]])
   })
-  it('preserves total duration when splitting a Shot into Shot and continuation', () => {
+  it('preserves total duration when splitting a Shot into Shot and an Anchor continuation', () => {
     const parts = splitH3NativeTask(segment('a', 0, 243), 120, 'b')
     expect(parts.map((s) => [s.start_frame, s.end_frame, s.content.continuity_mode])).toEqual([
-      [0, 124, 'shot'], [124, 243, 'context'],
+      [0, 124, 'shot'], [124, 243, 'context_anchor'],
     ])
   })
   it('restarts the anchor only on the first part of a split Anchor task', () => {

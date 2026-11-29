@@ -163,7 +163,7 @@ describe('TaskSegmentEditor', () => {
     expect(continuitySelect.className).toContain('w-28')
     expect(screen.getByRole('combobox', { name: 'Task mode' }).className).toContain('w-24')
     fireEvent.click(continuitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Context' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Context (legacy)' }))
     expect(onContentChange).toHaveBeenCalledWith({ continuity_mode: 'context' })
     fireEvent.click(continuitySelect)
     fireEvent.click(screen.getByRole('option', { name: 'Drift Control Context' }))
@@ -245,7 +245,7 @@ describe('TaskSegmentEditor', () => {
     )
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Continuity mode' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Context' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Context (legacy)' }))
     expect(onTrackSegmentsContentChange).toHaveBeenLastCalledWith([
       { segmentId: first.id, patch: { continuity_mode: 'shot' } },
       { segmentId: second.id, patch: { continuity_mode: 'context' } },
@@ -452,7 +452,7 @@ describe('TaskSegmentEditor', () => {
       <TaskSegmentEditor segment={segment} trackSegments={[first, segment]} format="MiniMax" onContentChange={onContentChange} />,
     )
 
-    chooseOption('Continuity mode', 'Context')
+    chooseOption('Continuity mode', 'Context (legacy)')
     expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({
       continuity_mode: 'context', ...clearDriftTaperPatch(), ...clearAnchorPatch(),
     })

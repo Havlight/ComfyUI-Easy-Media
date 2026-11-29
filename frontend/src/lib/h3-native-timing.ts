@@ -111,7 +111,7 @@ export function splitH3NativeTask(segment: MultiTrackSegment, requested: number,
   return [
     { ...segment, end_frame: cut },
     { ...segment, id: rightId, start_frame: cut,
-      content: { ...withoutAnchorRestart(segment.content), continuity_mode: isH3Continuation(segment) ? segment.content.continuity_mode : 'context' } },
+      content: { ...withoutAnchorRestart(segment.content), continuity_mode: isH3Continuation(segment) ? segment.content.continuity_mode : 'context_anchor' } },
   ]
 }
 

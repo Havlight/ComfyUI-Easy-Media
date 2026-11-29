@@ -442,6 +442,25 @@ class EasyH3NativeAnchor(io.ComfyNode):
         return io.NodeOutput(install_anchor_model(model, {**originals, **replaced}, attention=bool(attention)), grafted)
 
 
+class EasyH3NativeHeldKeyframes(io.ComfyNode):
+    """Anchor and Drift continuations: drop the task's own picture keyframes inside the
+    overlap taken from the previous task."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(node_id="easy h3NativeHeldKeyframes", display_name="H3 Native Held Keyframes",
+                         category="EasyUse/H3/dev", is_dev_only=True,
+                         inputs=[io.Conditioning.Input("conditioning")],
+                         outputs=[io.Conditioning.Output("conditioning")])
+
+    @classmethod
+    def execute(cls, conditioning: Any) -> io.NodeOutput:
+        from ..modules.motion_context.core import drop_held_keyframes
+        from ..utils.h3_native_timing import CONTEXT_FRAMES
+
+        return io.NodeOutput(drop_held_keyframes(conditioning, CONTEXT_FRAMES))
+
+
 class EasyH3NativeAnchorLowContext(io.ComfyNode):
     """Anchor continuity for SelfLift's low-resolution stage: the held latents of the previous
     task's low-resolution tail, with the anchor's low-resolution keystone in the first."""

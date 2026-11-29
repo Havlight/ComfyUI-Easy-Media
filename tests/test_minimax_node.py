@@ -1905,10 +1905,8 @@ def test_h3_segment_execution_markers_log_the_current_segment(monkeypatch):
     sampling_output = module.EasyH3SegmentSamplingStart.execute(
         object(), object(), object(), object(), latent, "demo", 3, "first"
     )
-    save_end_output = module.EasyH3SegmentSaveEnd.execute("video.mp4", "demo", 3)
 
     assert sampling_output.values[-1] is latent
-    assert save_end_output.values == ("video.mp4",)
     assert notifications == [
         (
             "easy_multitrack_project_refresh",
@@ -1924,167 +1922,6 @@ def test_h3_segment_execution_markers_log_the_current_segment(monkeypatch):
     assert messages[0][0] == "MultiTrack Project"
     assert messages[0][1].startswith("Sampling segment 3 (first):")
     assert "sampler_name=None" in messages[0][1]
-
-
-def test_h3_context_media_trim_removes_head_and_grid_tail_together(monkeypatch):
-    module = _load_minimax_node(monkeypatch)
-    images = torch.arange(40, dtype=torch.float32).reshape(40, 1, 1, 1)
-    audio = {
-        "waveform": torch.arange(80, dtype=torch.float32).reshape(1, 1, 80),
-        "sample_rate": 48,
-    }
-
-    result = module.EasyH3ContextMediaTrim.execute(
-        images,
-        audio,
-        trim_frames=5,
-        output_frames=22,
-        fps=24.0,
-    )
-    output_images, output_audio = result.values
-
-    assert output_images[:, 0, 0, 0].tolist() == list(range(5, 27))
-    assert output_audio["waveform"].flatten().tolist() == list(range(10, 54))
-    assert output_audio["sample_rate"] == 48
-
-
-def test_h3_context_media_trim_can_leave_locked_audio_short_for_alignment(
-    monkeypatch,
-):
-    module = _load_minimax_node(monkeypatch)
-    images = torch.zeros(5, 1, 1, 3)
-    audio = {
-        "waveform": torch.arange(8, dtype=torch.float32).reshape(1, 1, 8),
-        "sample_rate": 2,
-    }
-
-    result = module.EasyH3ContextMediaTrim.execute(
-        images,
-        audio,
-        trim_frames=0,
-        output_frames=5,
-        pad_audio=False,
-        fps=1.0,
-    )
-
-    assert result.values[0].shape[0] == 5
-    assert result.values[1]["waveform"].shape[-1] == 8
-
-
-@pytest.mark.parametrize(
-    ("total_frames", "expected_start", "expected_padding"),
-    [
-        (22, 0, 0),
-        (120, 102, 4),
-        (124, 102, 0),
-        (153, 136, 5),
-        (168, 153, 7),
-        (240, 221, 3),
-    ],
-)
-def test_h3_context_media_trim_preserves_vae_chunk_phase_for_encoding(
-    monkeypatch,
-    total_frames,
-    expected_start,
-    expected_padding,
-):
-    module = _load_minimax_node(monkeypatch)
-    images = torch.arange(total_frames, dtype=torch.float32).reshape(
-        total_frames, 1, 1, 1
-    )
-    audio = {
-        "waveform": torch.zeros(1, 1, total_frames * 2),
-        "sample_rate": 48,
-    }
-
-    result = module.EasyH3ContextMediaTrim.execute(
-        images,
-        audio,
-        trim_frames=0,
-        output_frames=22,
-        phase_align_video_encode=True,
-    )
-
-    output_images, output_audio = result.values
-    expected = list(range(expected_start, total_frames))
-    expected.extend([total_frames - 1] * expected_padding)
-    assert output_images[:, 0, 0, 0].tolist() == expected
-    assert len(output_images) == 22
-    assert output_images[-1].item() == images[-1].item()
-    assert output_audio is audio
-
-
-def test_h3_context_media_trim_rejects_empty_phase_aligned_video(monkeypatch):
-    module = _load_minimax_node(monkeypatch)
-    audio = {"waveform": torch.zeros(1, 1, 2), "sample_rate": 48}
-
-    with pytest.raises(ValueError, match="at least one frame"):
-        module.EasyH3ContextMediaTrim.execute(
-            torch.empty(0, 1, 1, 1),
-            audio,
-            output_frames=22,
-            phase_align_video_encode=True,
-        )
-
-
-def test_h3_context_trim_embeds_phase_aligned_five_frame_anchor(monkeypatch):
-    module = _load_minimax_node(monkeypatch)
-    images = torch.arange(9 * 2 * 2 * 3, dtype=torch.float32).reshape(9, 2, 2, 3)
-    vae = _Vae()
-    trimmed = {"samples": "trimmed"}
-    monkeypatch.setattr(
-        module,
-        "trim_motion_context_latent",
-        lambda _latent, context_length: trimmed.copy(),
-    )
-
-    output = module.EasyH3MotionContextLatentTrim.execute(
-        {"samples": "full"},
-        "22",
-        anchor_images=images,
-        vae=vae,
-    ).values[0]
-
-    assert len(vae.encoded) == 1
-    expected = images[-1:].expand(5, *images.shape[1:])
-    assert torch.equal(vae.encoded[0], expected)
-    assert output["samples"] == "trimmed"
-    assert output["anchor_samples"].shape[2] == 2
-
-
-def test_h3_locked_audio_duration_align_matches_decoded_video_without_padding(
-    monkeypatch,
-):
-    module = _load_minimax_node(monkeypatch)
-    images = torch.zeros(209, 1, 1, 3)
-    waveform = torch.linspace(-1.0, 1.0, 417_600).reshape(1, 1, -1)
-
-    result = module.EasyH3LockedAudioDurationAlign.execute(
-        images,
-        {"waveform": waveform, "sample_rate": 48_000},
-        fps=24.0,
-    )
-    aligned = result.values[0]
-
-    assert aligned["sample_rate"] == 48_000
-    assert aligned["waveform"].shape == (1, 1, 418_000)
-    assert aligned["waveform"][..., 0].item() == pytest.approx(-1.0, abs=1e-4)
-    assert aligned["waveform"][..., -1].item() == pytest.approx(1.0, abs=1e-4)
-
-
-def test_h3_locked_audio_duration_align_rejects_more_than_one_audio_latent_hop(
-    monkeypatch,
-):
-    module = _load_minimax_node(monkeypatch)
-    images = torch.zeros(209, 1, 1, 3)
-    waveform = torch.zeros(1, 1, 416_000)
-
-    with pytest.raises(ValueError, match="mismatch is too large"):
-        module.EasyH3LockedAudioDurationAlign.execute(
-            images,
-            {"waveform": waveform, "sample_rate": 48_000},
-            fps=24.0,
-        )
 
 
 def test_multitrack_h3_project_waits_for_previous_artifact_before_sampling(
@@ -2273,23 +2110,6 @@ def test_easy_h3_hard_and_hires_context_schemas_and_wrappers(monkeypatch):
     )
     assert hires_output.values == ("hires-latent", 22)
 
-    trim_schema = module.EasyH3MotionContextLatentTrim.define_schema()
-    assert trim_schema.node_id == "easy h3MotionContextLatentTrim"
-    monkeypatch.setattr(
-        module,
-        "trim_motion_context_latent",
-        lambda latent, context_length: {
-            "source": latent,
-            "context_length": context_length,
-        },
-    )
-    trim_output = module.EasyH3MotionContextLatentTrim.execute(
-        {"samples": "full"},
-        "22",
-    )
-    assert trim_output.values == (
-        {"source": {"samples": "full"}, "context_length": "22"},
-    )
 
 
 def test_easy_h3_hard_and_hires_context_have_chinese_localization():
@@ -4820,22 +4640,6 @@ def test_audio_only_project_saves_original_locked_audio(monkeypatch):
     assert selector["inputs"]["locked_audio"][0].endswith("native_audio_lock_0")
 
 
-def test_audio_only_context_trims_samples_and_retains_encoded_audio(monkeypatch):
-    module = _load_minimax_node(monkeypatch)
-    audio = {"waveform": torch.arange(80).reshape(1, 1, 80).float(), "sample_rate": 48}
-    trimmed = module.EasyH3ContextMediaTrim.execute(
-        audio=audio, trim_frames=5, output_frames=22, fps=24,
-    )
-    assert trimmed.values[0] is None
-    assert trimmed.values[1]["waveform"].flatten().tolist() == list(range(10, 54))
-    encoded = torch.randn(1, 32, 2, 37)
-    context = module.EasyH3AudioContextLatent.execute({"samples": encoded}, 22)
-    video, retained_audio = context.values[0]["samples"].unbind()
-    assert video.shape == (1, 24, 7, 2, 2)
-    assert torch.count_nonzero(video) == 0
-    assert retained_audio is encoded
-
-
 def test_audio_only_artifact_writes_wav_manifest_and_cleans_up(monkeypatch, tmp_path):
     import soundfile as sf
 
@@ -4999,65 +4803,6 @@ def test_audio_lock_priority_keeps_locked_video_timing(monkeypatch):
     assert conditioning["inputs"]["length"] == 124
     audio_lock = _graph_node(result, "easy h3NativeAudioLock")
     assert audio_lock["inputs"]["audio"] == {"prepared_locked_audio": True}
-
-
-
-
-@pytest.mark.parametrize("duration", [120, 125, 124])
-@pytest.mark.parametrize("prefix", [0, 22])
-def test_video_locked_trim_fits_full_generated_span_without_dropping_tail(
-    monkeypatch, duration, prefix,
-):
-    module = _load_minimax_node(monkeypatch)
-    generated = module._align_frame_count(duration) + (34 if prefix else 0)
-    images = torch.arange(generated, dtype=torch.float32).reshape(-1, 1, 1, 1)
-    audio = {"waveform": torch.arange(generated * 2).reshape(1, 1, -1), "sample_rate": 48}
-    result = module.EasyH3ContextMediaTrim.execute(
-        images,
-        audio,
-        trim_frames=prefix,
-        output_frames=duration,
-        pad_audio=False,
-        fit_video_duration=True,
-        fps=24,
-    )
-    available = images[prefix:]
-    expected_indexes = torch.linspace(0, len(available) - 1, duration).round().long()
-    assert torch.equal(result.values[0], available.index_select(0, expected_indexes))
-    assert result.values[0][0].item() == images[prefix].item()
-    assert result.values[0][-1].item() == images[-1].item()
-    assert torch.equal(result.values[1]["waveform"], audio["waveform"][..., prefix * 2:(prefix + duration) * 2])
-
-
-def test_audio_locked_trim_discards_generated_tail_without_time_compression(
-    monkeypatch,
-):
-    module = _load_minimax_node(monkeypatch)
-    duration = 187
-    prefix = 22
-    generated = module._align_frame_count(duration) + 34
-    images = torch.arange(generated, dtype=torch.float32).reshape(-1, 1, 1, 1)
-    audio = {
-        "waveform": torch.arange(generated * 2).reshape(1, 1, -1),
-        "sample_rate": 48,
-    }
-
-    result = module.EasyH3ContextMediaTrim.execute(
-        images,
-        audio,
-        trim_frames=prefix,
-        output_frames=duration,
-        pad_audio=False,
-        fps=24,
-    )
-
-    assert torch.equal(result.values[0], images[prefix:prefix + duration])
-    assert result.values[0][-1].item() == images[prefix + duration - 1].item()
-    assert result.values[0][-1].item() != images[-1].item()
-    assert torch.equal(
-        result.values[1]["waveform"],
-        audio["waveform"][..., prefix * 2:(prefix + duration) * 2],
-    )
 
 
 

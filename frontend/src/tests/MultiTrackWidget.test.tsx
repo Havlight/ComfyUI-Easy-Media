@@ -274,6 +274,9 @@ vi.mock('@/components/widgets/multitrack/TrackArea', () => ({
           <button type="button" onClick={() => onAddTaskSegment(taskTrack.id, 24, 72)}>fill task gap</button>
         ) : null}
         {taskTrack ? (
+          <button type="button" onClick={() => onAddTaskSegment(taskTrack.id)}>append task</button>
+        ) : null}
+        {taskTrack ? (
           <button
             type="button"
             onClick={() => onAddTaskSegment(taskTrack.id, 24, undefined, [{
@@ -631,6 +634,24 @@ describe('MultiTrackWidget', () => {
       [24, 72],
       [72, 96],
     ])
+  })
+
+  it('continues the previous task with Anchor when a task is added after it in an H3 native timeline', () => {
+    const data = createDefaultTrackData()
+    data.h3_native = { version: 2 }
+    data.total_length = 124
+    data.tracks[0].segments = [
+      { id: 'task-first', start_frame: 0, end_frame: 124, color: data.tracks[0].color, content: { media_type: 'none', continuity_mode: 'shot' } },
+    ]
+    const onChange = vi.fn()
+    // H3 native timing applies to the MiniMax format only.
+    render(<MultiTrackWidget {...widgetProps()} node={{ widgets: [{ name: 'format', value: 'MiniMax' }] }}
+      value={data} onChange={onChange} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'append task' }))
+    const updated = onChange.mock.lastCall?.[0] as TrackData
+    expect(updated.tracks[0].segments.map((segment) => [segment.start_frame, segment.content.continuity_mode]))
+      .toEqual([[0, 'shot'], [124, 'context_anchor']])
   })
 
   it('creates a task segment containing a dropped image', () => {
