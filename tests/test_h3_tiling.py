@@ -198,13 +198,14 @@ def test_tile_denoise_mask_rejects_mismatched_spatial_shape():
         tiling._tile_denoise_mask(mask, video, axis=4, start=0, end=8)
 
 
-def test_tiled_model_runs_spatial_tiling_before_existing_diffusion_wrappers():
+def test_tiled_model_places_spatial_tiling_right_before_keystone_attention():
     class _Patcher:
         def __init__(self):
             self.model = tiling.comfy.model_base.MiniMaxH3()
             self.wrappers = {
                 "diffusion_model": {
-                    "easy_media_h3_keystone_attention": [lambda *_a, **_k: None]
+                    "easy_cache": [lambda *_a, **_k: None],
+                    "easy_media_h3_keystone_attention": [lambda *_a, **_k: None],
                 }
             }
             self.model_options = {}
@@ -225,7 +226,12 @@ def test_tiled_model_runs_spatial_tiling_before_existing_diffusion_wrappers():
     original = _Patcher()
     patched = tiling.tiled_model(original, [(1, 24, 4, 8, 12), (1, 32, 2, 10)], tile_count=2)
     keys = list(patched.wrappers["diffusion_model"])
-    assert keys == ["selflift_high_resolution_tiling", "easy_media_h3_keystone_attention"]
+    assert keys == [
+        "easy_cache",
+        "selflift_high_resolution_tiling",
+        "easy_media_h3_keystone_attention",
+    ]
     assert list(original.wrappers["diffusion_model"]) == [
-        "easy_media_h3_keystone_attention"
+        "easy_cache",
+        "easy_media_h3_keystone_attention",
     ]

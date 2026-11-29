@@ -397,9 +397,10 @@ def tiled_model(model, latent_shapes, tile_count: int = 0):
     wrapper_kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
     wrapper_key = "selflift_high_resolution_tiling"
     patched.add_wrapper_with_key(wrapper_kind, wrapper_key, partial(_tiled_forward, plan=plan))
-    # Run spatial tiling outside per-call wrappers such as Keystone Attention so each tile
-    # receives its own cropped video and denoise_mask. ModelPatcher stores wrappers in
-    # patched.wrappers and merges them into transformer_options["wrappers"] before sampling.
+    # Run spatial tiling right outside Keystone Attention so each tile receives its own cropped
+    # video and denoise_mask, while leaving upstream step-cache wrappers (e.g. EasyCache) outside
+    # tiling where they see the full-frame shape.
+    keystone_key = "easy_media_h3_keystone_attention"
     for container in (
         getattr(patched, "wrappers", None),
         patched.model_options.get("transformer_options", {}).get("wrappers"),
@@ -407,11 +408,19 @@ def tiled_model(model, latent_shapes, tile_count: int = 0):
         diffusion_wrappers = (
             container.get(wrapper_kind) if isinstance(container, dict) else None
         )
-        if isinstance(diffusion_wrappers, dict) and wrapper_key in diffusion_wrappers:
-            container[wrapper_kind] = {
-                wrapper_key: diffusion_wrappers[wrapper_key],
-                **{k: v for k, v in diffusion_wrappers.items() if k != wrapper_key},
-            }
+        if (
+            isinstance(diffusion_wrappers, dict)
+            and wrapper_key in diffusion_wrappers
+            and keystone_key in diffusion_wrappers
+        ):
+            reordered: dict[Any, Any] = {}
+            for key, value in diffusion_wrappers.items():
+                if key == wrapper_key:
+                    continue
+                if key == keystone_key:
+                    reordered[wrapper_key] = diffusion_wrappers[wrapper_key]
+                reordered[key] = value
+            container[wrapper_kind] = reordered
     patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.PREPARE_SAMPLING,
                                  wrapper_key,
                                  partial(_prepare_tiled_sampling, latent_shapes=tuple(tuple(shape) for shape in latent_shapes), plan=plan))

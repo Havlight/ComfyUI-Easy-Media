@@ -117,7 +117,6 @@ class EasyMediaExtension(ComfyExtension):
             EasyH3NativeDriftModel,
             EasyH3NativeAnchor,
             EasyH3NativeAnchorLowContext,
-            EasyH3NativeHeldKeyframes,
             EasyH3NativeResult,
             EasyH3NativeMediaView,
             EasyH3NativeLeadIn,

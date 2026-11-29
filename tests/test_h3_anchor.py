@@ -274,30 +274,16 @@ def test_low_context_is_the_held_start_of_the_low_tail_with_the_low_keystone():
         anchor_core.anchor_low_context(context, 39, 22, torch.zeros(1, 24, 1, 4, 4))
 
 
-def test_continuations_drop_their_own_picture_keyframes_inside_the_overlap():
-    first, last = {"resolved_frame_index": 0, "latent": torch.zeros(1)}, {"resolved_frame_index": 200, "latent": torch.ones(1)}
-    sound = {"resolved_frame_index": 0, "audio_latent": torch.zeros(1)}
-    conditioning = [["text", {"minimax_keyframes": [first, last, sound], "minimax_frame_count": 201}], ["plain", {}]]
-    dropped = core.drop_held_keyframes(conditioning, 39)
-    # A first frame would fight the picture carried over from the previous task; the last frame and sound stay.
-    assert dropped[0][1]["minimax_keyframes"] == [last, sound] and dropped[0][1]["minimax_frame_count"] == 201
-    assert dropped[1] == ["plain", {}] and conditioning[0][1]["minimax_keyframes"] == [first, last, sound]
-    assert core.drop_held_keyframes(conditioning, 0)[0][1]["minimax_keyframes"] == [first, last, sound]
-
-
 @pytest.mark.parametrize("mode,options,passes", [
     ("single", {}, 1), ("dual", {"upscale_by": [1.25], "upscale_model": ["learned.safetensors"]}, 2),
 ])
-@pytest.mark.parametrize("continuity,dropped", [("context_anchor", True), ("context_drift", True), ("context", False)])
-def test_anchor_and_drift_continuations_drop_held_keyframes(monkeypatch, mode, options, passes, continuity, dropped):
+@pytest.mark.parametrize("continuity", ["context_anchor", "context_drift", "context"])
+def test_continuations_skip_first_frame_across_passes(monkeypatch, mode, options, passes, continuity):
     module = _load_minimax_node(monkeypatch)
     inputs = native_inputs(mode, **options)
     _task_content(inputs)["continuity_mode"] = continuity
     graph = module.EasyMultiTrackProject.execute(**inputs).expand
-    nodes = [key for key, node in graph.items() if node["class_type"] == "easy h3NativeHeldKeyframes"]
-    # Plain context drops them in its own node; only the continuation gets it, once per conditioning.
-    assert len(nodes) == (passes if dropped else 0)
-    # Every multi_frames continuation also skips its first-frame image before Qwen3-VL / VAE conditioning,
+    # Every multi_frames continuation skips its first-frame image before Qwen3-VL / VAE conditioning,
     # while Shot tasks keep their first_frame across every pass.
     cond_nodes = {
         key: node["inputs"]
@@ -461,3 +447,44 @@ def test_prepare_records_the_hold_and_takes_a_restarted_anchors_keystone_after_i
     # the first single frame it drew after them: frame 34, latent 10.
     assert prepared[1][0]["high"]["anchor_held_frames"] == 22
     assert prepared[2][1]["samples"][0, 0, :, 0, 0].tolist() == [10]
+
+
+def test_anchor_source_error_explains_fallback_and_restart_and_selflift_records_pass(monkeypatch, tmp_path):
+    module, runtime = _native_runtime(monkeypatch)
+    monkeypatch.setattr(module.folder_paths, "get_output_directory", lambda: str(tmp_path))
+    info = native_inputs()["tracks_info"][0]
+    info.update(width=32, height=32)
+    segments = info["tracks"][0]["segments"]
+    segments[0]["end_frame"] = 56
+    segments[1].update(start_frame=56, end_frame=73)
+    segments[1]["content"].update(continuity_mode="context_anchor")
+    plans = runtime.compile_native_plan(info)
+    raw_audio = {"waveform": torch.zeros(1, 2, 18800), "sample_rate": 8000}
+    video_file = tmp_path / "seed.mp4"
+    video_file.write_bytes(b"video")
+
+    recipe_32 = {
+        "sampling_mode": "selflift", "first_width": 32, "first_height": 32,
+        "target_width": 32, "target_height": 32, "lowres_scale": 0.5, "transition_ratio": 0.6,
+        "adapter": "comfy-minimax-h3-av-v1",
+    }
+    model = types.SimpleNamespace(model=types.SimpleNamespace(
+        model_config=type("MiniMaxH3", (), {})(), latent_format=type("MiniMaxH3AV", (), {})()))
+    empty_high, empty_low, _, state_0, _, _ = runtime.EasyH3NativePrepare.execute(
+        module._empty_av_latent(32, 32, 56)[0], model, "test", json.dumps(plans[0].as_dict()), json.dumps(recipe_32)
+    ).values
+    high_0, low_0, _ = runtime.EasyH3NativeResult.execute(empty_high, state_0, low_latent=empty_low).values
+    runtime.EasyH3NativeArtifact.execute("test", 0, info, high_0, raw_audio, low_latent=low_0, video_path=str(video_file))
+
+    from utils.h3_native_status import native_project_versions
+    manifest = runtime.read_native_manifest(tmp_path / "easy_media" / "projects" / "test")
+    assert native_project_versions(manifest)["tasks"][0]["versions"][0]["sampling_pass"] == "selflift"
+
+    preflight = sys.modules["easy_media.utils.h3_native_preflight"]
+    recipe_64 = {**recipe_32, "target_width": 64, "target_height": 64, "allow_vae_fallback": True}
+    anchor_snap = runtime.generation_snapshot(manifest, plans[0].segment_id)
+    with pytest.raises(runtime.NativePlanError, match="allow_vae_fallback does not rebuild anchor keystones.*start a new anchor"):
+        preflight.anchor_sources(
+            tmp_path / "easy_media" / "projects" / "test",
+            plans, plans[1], preflight.native_stage_layout(recipe_64), recipe_64, False, None, anchor_snap,
+        )

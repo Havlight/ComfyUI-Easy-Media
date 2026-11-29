@@ -150,9 +150,11 @@ def anchor_sources(directory: Path, plans: list[NativeTaskPlan], plan: NativeTas
                 found = True
                 break
         if not found:
+            fallback_note = " (allow_vae_fallback does not rebuild anchor keystones)" if recipe.get('allow_vae_fallback') else ""
             raise NativePlanError('ANCHOR_SOURCE', f'Its anchor, task {number}, has no {stage} version at '
-                                  f'{size[1] * 16}x{size[0] * 16}. Run task {number} in this sampling mode first, '
-                                  'or include it in this run.', plan.segment_id)
+                                  f'{size[1] * 16}x{size[0] * 16}{fallback_note}. Run task {number} in this sampling '
+                                  'mode first, include it in this run, or start a new anchor on this task.',
+                                  plan.segment_id)
 
 
 def preflight_native_sources(directory: Path, manifest: dict[str, Any], plans: list[NativeTaskPlan],

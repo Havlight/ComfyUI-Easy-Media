@@ -326,8 +326,13 @@ class EasyH3NativePrepare(io.ComfyNode):
                     if anchor_stage_compatible(meta["stage"], stage) and tuple(saved["samples"].unbind()[0].shape[-2:]) == size:
                         anchor_ids[label] = meta["artifact_id"]
                         return {"samples": anchor_keystone_latent(saved, anchor_drawn_from(meta))}
-                raise NativePlanError("ANCHOR_SOURCE", "The anchor task has no version of this stage at this size; "
-                                      "run it in this sampling mode first.", plan.segment_id)
+                raise NativePlanError(
+                    "ANCHOR_SOURCE",
+                    "The anchor task has no version of this stage at this size"
+                    + (" (allow_vae_fallback does not rebuild anchor keystones)" if recipe.get("allow_vae_fallback") else "")
+                    + "; run it in this sampling mode first, include it in this run, or start a new anchor on this task.",
+                    plan.segment_id,
+                )
 
             high_anchor = load_anchor("high", high_stage, high_size)
             if low_stage and first_pass is None:
@@ -451,25 +456,6 @@ class EasyH3NativeAnchor(io.ComfyNode):
             high_model = install_anchor_model(second_model, all_originals, attention=bool(attention))
             return io.NodeOutput(low_model, grafted, high_model)
         return io.NodeOutput(install_anchor_model(model, all_originals, attention=bool(attention)), grafted, None)
-
-
-class EasyH3NativeHeldKeyframes(io.ComfyNode):
-    """Anchor and Drift continuations: drop the task's own picture keyframes inside the
-    overlap taken from the previous task."""
-
-    @classmethod
-    def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="easy h3NativeHeldKeyframes", display_name="H3 Native Held Keyframes",
-                         category="EasyUse/H3/dev", is_dev_only=True,
-                         inputs=[io.Conditioning.Input("conditioning")],
-                         outputs=[io.Conditioning.Output("conditioning")])
-
-    @classmethod
-    def execute(cls, conditioning: Any) -> io.NodeOutput:
-        from ..modules.motion_context.core import drop_held_keyframes
-        from ..utils.h3_native_timing import CONTEXT_FRAMES
-
-        return io.NodeOutput(drop_held_keyframes(conditioning, CONTEXT_FRAMES))
 
 
 class EasyH3NativeAnchorLowContext(io.ComfyNode):
@@ -695,7 +681,7 @@ class EasyH3NativeArtifact(io.ComfyNode):
                   "task_segments": [{**compact[index], **plan.as_dict()} for index, plan in enumerate(plans)]}
         recipe = meta["recipe"]
         record = {"continuity_mode": meta["continuity_mode"], "seed": recipe.get("seed", 0),
-                  "sampling_pass": "second" if recipe["sampling_mode"] == "dual" else "single",
+                  "sampling_pass": {"dual": "second", "selflift": "selflift"}.get(recipe["sampling_mode"], "single"),
                   "audio_locked": locked_audio is not None,
                   **({"first_pass_generation": recipe["first_pass_generation"]} if "first_pass_generation" in recipe else {}),
                   **({"keep_1st_pass_audio": bool(recipe.get("keep_1st_pass_audio"))} if recipe["sampling_mode"] == "dual" else {}),

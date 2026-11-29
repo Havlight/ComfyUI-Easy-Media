@@ -247,9 +247,14 @@ def native_project_versions(manifest: dict[str, Any]) -> dict[str, Any]:
             parent = metadata.get('parent_artifact_id')
             recipe = generation.get('native_recipe', metadata.get('recipe', {}))
             dual = generation.get('sampling_pass') == 'second'
+            sampling_pass = (
+                'selflift'
+                if recipe.get('sampling_mode') == 'selflift' and generation.get('sampling_pass') == 'single'
+                else generation.get('sampling_pass')
+            )
             versions.append({
                 'version': int(key), 'video': generation.get('video') or generation.get('audio'),
-                'sampling_pass': generation.get('sampling_pass'),
+                'sampling_pass': sampling_pass,
                 **({'size': f"{recipe['target_width']}x{recipe['target_height']}"} if 'target_width' in recipe else {}),
                 **({'first_pass_size': f"{recipe['first_width']}x{recipe['first_height']}"}
                    if dual and 'first_width' in recipe else {}),

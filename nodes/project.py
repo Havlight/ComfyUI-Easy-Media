@@ -1599,14 +1599,6 @@ class EasyMultiTrackProject(io.ComfyNode):
                 ).out(0)
             initial_latent = conditioning.out(1)
             positive = base_positive
-            if uses_context and continuity_mode != "context":
-                # Anchor and Drift carry the previous task's picture into the overlap, so the task's
-                # own keyframes there (a first frame) are dropped; plain context drops them itself.
-                positive = graph.node("easy h3NativeHeldKeyframes", id=f"held_keyframes_{task_index}",
-                                      conditioning=positive).out(0)
-                second_pass_positive = (positive if second_pass_positive is base_positive else graph.node(
-                    "easy h3NativeHeldKeyframes", id=f"second_pass_held_keyframes_{task_index}",
-                    conditioning=second_pass_positive).out(0))
 
             fallback_reasons = list(native_reference_reasons)
             if previous_position is not None:
