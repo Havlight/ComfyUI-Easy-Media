@@ -1195,6 +1195,7 @@ def test_schema_exposes_list_media_inputs_without_image_position(monkeypatch):
         "ref_image_size",
         "video_soundtracks",
         "locked_video",
+        "skip_first_frame",
     ]
     assert inputs["audio_vae"].kwargs["optional"] is True
     assert inputs["mode"].kwargs["options"] == [

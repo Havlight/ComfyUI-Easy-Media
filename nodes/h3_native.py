@@ -418,14 +418,16 @@ class EasyH3NativeAnchor(io.ComfyNode):
                          is_dev_only=True,
                          inputs=[io.Model.Input("model"), io.Latent.Input("latent"), io.Latent.Input("context_latent"),
                                  io.Latent.Input("anchor", optional=True),
+                                 io.Model.Input("second_model", optional=True),
                                  io.Float.Input("noise", default=DEFAULT_ANCHOR_NOISE, min=0.0, max=1.0, step=0.05),
                                  io.Boolean.Input("attention", default=DEFAULT_ANCHOR_ATTENTION),
                                  io.Boolean.Input("freeze_audio", default=False)],
-                         outputs=[io.Model.Output("model"), io.Latent.Output("latent")])
+                         outputs=[io.Model.Output("model"), io.Latent.Output("latent"), io.Model.Output("second_model")])
 
     @classmethod
     def execute(cls, model: Any, latent: dict[str, Any], context_latent: dict[str, Any],
-                anchor: dict[str, Any] | None = None, noise: float = 1.0, attention: bool = True,
+                anchor: dict[str, Any] | None = None, second_model: Any = None,
+                noise: float = 1.0, attention: bool = True,
                 freeze_audio: bool = False) -> io.NodeOutput:
         from ..modules.motion_context.anchor import anchor_hold_latent, graft_keystone, install_anchor_model
         from ..utils.h3_anchor import anchor_held_frames
@@ -437,9 +439,18 @@ class EasyH3NativeAnchor(io.ComfyNode):
                                                 noise=float(noise), freeze_audio=bool(freeze_audio))
         if anchor is None:
             # A task that restarts the anchor holds the previous tail like Geiru Context and Context Noise alone.
-            return io.NodeOutput(install_anchor_model(model, originals), held)
+            if second_model is not None:
+                return io.NodeOutput(model, held, install_anchor_model(second_model, originals))
+            return io.NodeOutput(install_anchor_model(model, originals), held, None)
         grafted, replaced = graft_keystone(held, anchor["samples"])
-        return io.NodeOutput(install_anchor_model(model, {**originals, **replaced}, attention=bool(attention)), grafted)
+        all_originals = {**originals, **replaced}
+        if second_model is not None:
+            # Progressive SelfLift: the low-resolution stage keeps its in-flight trajectory for the lift
+            # and only balances attention; the high-resolution stage restores the target-size held latents.
+            low_model = install_anchor_model(model, {}, attention=bool(attention))
+            high_model = install_anchor_model(second_model, all_originals, attention=bool(attention))
+            return io.NodeOutput(low_model, grafted, high_model)
+        return io.NodeOutput(install_anchor_model(model, all_originals, attention=bool(attention)), grafted, None)
 
 
 class EasyH3NativeHeldKeyframes(io.ComfyNode):
@@ -467,20 +478,24 @@ class EasyH3NativeAnchorLowContext(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
+        from ..utils.h3_anchor import DEFAULT_ANCHOR_NOISE
+
         return io.Schema(node_id="easy h3NativeAnchorLowContext", display_name="H3 Native Anchor Low Context",
                          category="EasyUse/H3/dev", is_dev_only=True,
-                         inputs=[io.Latent.Input("context_latent"), io.Latent.Input("anchor", optional=True)],
+                         inputs=[io.Latent.Input("context_latent"), io.Latent.Input("anchor", optional=True),
+                                 io.Float.Input("noise", default=DEFAULT_ANCHOR_NOISE, min=0.0, max=1.0, step=0.05, optional=True)],
                          outputs=[io.Latent.Output("latent")])
 
     @classmethod
-    def execute(cls, context_latent: dict[str, Any], anchor: dict[str, Any] | None = None) -> io.NodeOutput:
+    def execute(cls, context_latent: dict[str, Any], anchor: dict[str, Any] | None = None,
+                noise: float = 0.0) -> io.NodeOutput:
         from ..modules.motion_context.anchor import anchor_low_context
         from ..utils.h3_anchor import anchor_held_frames
         from ..utils.h3_native_timing import CONTEXT_FRAMES
 
         parent = context_latent.get("h3_native_source") or {}
         return io.NodeOutput(anchor_low_context(context_latent, CONTEXT_FRAMES, anchor_held_frames(parent.get("source_kind")),
-                                                None if anchor is None else anchor["samples"]))
+                                                None if anchor is None else anchor["samples"], noise=float(noise)))
 
 
 class EasyH3NativeLockedVideoInfo(io.ComfyNode):

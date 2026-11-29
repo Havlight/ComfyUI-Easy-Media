@@ -237,28 +237,37 @@ def test_selflift_anchors_both_stages(monkeypatch):
     _task_content(inputs)["continuity_mode"] = "context_anchor"
     graph = module.EasyMultiTrackProject.execute(**inputs).expand
     anchors = _anchor_nodes(graph)
+    assert len(anchors) == 1
     sampler = next(node["inputs"] for node in graph.values()
                    if node["class_type"] == "easy minimaxH3SelfLiftSampler" and "low_context_latent" in node["inputs"])
-    first = next(key for key in anchors if "first_pass" in key)
-    high = next(key for key in anchors if "selflift_high" in key)
-    # The low-resolution stage samples with the anchored model and latent at the target size, the
-    # high-resolution stage with its own model anchored the same way, both from the high keystone.
-    assert sampler["model"][0] == first and sampler["latent_image"][0] == first and sampler["highres_model"][0] == high
-    assert anchors[first]["inputs"]["anchor"][1] == anchors[high]["inputs"]["anchor"][1] == 4
-    assert anchors[high]["inputs"]["noise"] == anchors[first]["inputs"]["noise"] == 1.0
-    # The low-resolution stage holds the low-resolution tail, with the low-resolution keystone.
+    first = next(iter(anchors))
+    # One Anchor stage prepares the target-size latent and patches both models: low-res balances
+    # attention only, high-res balances attention and restores the held latents after sampling.
+    assert sampler["model"] == [first, 0] and sampler["latent_image"] == [first, 1]
+    assert sampler["highres_model"] == [first, 2]
+    assert "second_model" in anchors[first]["inputs"]
+    assert anchors[first]["inputs"]["anchor"][1] == 4 and anchors[first]["inputs"]["noise"] == 1.0
+    # The low-resolution stage holds the low-resolution tail, with the low-resolution keystone and clean originals.
     low = graph[sampler["low_context_latent"][0]]
     assert low["class_type"] == "easy h3NativeAnchorLowContext" and low["inputs"]["anchor"][1] == 5
-    assert low["inputs"]["context_latent"][1] == 2
+    assert low["inputs"]["context_latent"][1] == 2 and low["inputs"]["noise"] == 1.0
 
 
 def test_low_context_is_the_held_start_of_the_low_tail_with_the_low_keystone():
     context = _numbered_context()
-    low = anchor_core.anchor_low_context(context, 39, 22, torch.full((1, 24, 1, 2, 2), 9.0))
+    low = anchor_core.anchor_low_context(context, 39, 22, torch.full((1, 24, 1, 2, 2), 9.0), noise=1.0)
     video, audio = _streams(low)
     # SelfLift writes the end of its low context over the held start, so only the seven held latents are kept.
     assert video[0, 0, :, 0, 0].tolist() == [9, 2, 3, 4, 5, 6, 7] and audio.shape == _streams(context)[1].shape
-    assert _streams(anchor_core.anchor_low_context(context, 39, 22))[0][0, 0, :, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 7]
+    # The clean held latents altered by the keystone and Context Noise are kept for SelfLift's saved low output.
+    originals = low[anchor_core.LOW_ORIGINALS_KEY]
+    assert sorted(originals) == [0, 1, 2, 3, 4, 5]
+    assert [int(originals[slot][0, 0, 0, 0, 0].item()) for slot in sorted(originals)] == [1, 2, 3, 4, 5, 6]
+    no_noise = anchor_core.anchor_low_context(context, 39, 22, torch.full((1, 24, 1, 2, 2), 9.0), noise=0.0)
+    assert list(no_noise[anchor_core.LOW_ORIGINALS_KEY]) == [0]
+    plain = anchor_core.anchor_low_context(context, 39, 22)
+    assert _streams(plain)[0][0, 0, :, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 7]
+    assert anchor_core.LOW_ORIGINALS_KEY not in plain
     assert _streams(anchor_core.anchor_low_context(context, 39, 39))[0].shape[2] == 12
     assert _streams(context)[0][0, 0, 0, 0, 0] == 1  # The saved context is left alone.
     with pytest.raises(ValueError, match="does not match"):
@@ -288,6 +297,38 @@ def test_anchor_and_drift_continuations_drop_held_keyframes(monkeypatch, mode, o
     nodes = [key for key, node in graph.items() if node["class_type"] == "easy h3NativeHeldKeyframes"]
     # Plain context drops them in its own node; only the continuation gets it, once per conditioning.
     assert len(nodes) == (passes if dropped else 0)
+    # Every multi_frames continuation also skips its first-frame image before Qwen3-VL / VAE conditioning,
+    # while Shot tasks keep their first_frame across every pass.
+    cond_nodes = {
+        key: node["inputs"]
+        for key, node in graph.items()
+        if node["class_type"] == "easy minimaxH3ToVideo"
+    }
+    assert len(cond_nodes) == 2 * passes
+    for key, item in cond_nodes.items():
+        if key.endswith("_0"):
+            assert "skip_first_frame" not in item
+        else:
+            assert key.endswith("_1") and item.get("skip_first_frame") is True
+
+
+def test_h3_to_video_skips_first_frame_on_continuation_while_preserving_last_frame(monkeypatch):
+    module = _load_minimax_node(monkeypatch)
+    first_img = torch.zeros(1, 32, 32, 3)
+    last_img = torch.ones(1, 32, 32, 3)
+    single_graph = module.EasyMiniMaxH3ToVideo.execute(
+        clip=["clip"], vae=["vae"], images=[first_img], prompt=["walk"], mode=["multi_frames"],
+        width=[64], height=[64], length=[124], skip_first_frame=[True],
+    ).expand
+    single_inner = next(iter(single_graph.values()))["inputs"]
+    assert "first_frame" not in single_inner and "last_frame" not in single_inner
+
+    pair_graph = module.EasyMiniMaxH3ToVideo.execute(
+        clip=["clip"], vae=["vae"], images=[[first_img, last_img]], prompt=["walk"], mode=["multi_frames"],
+        width=[64], height=[64], length=[124], skip_first_frame=[True],
+    ).expand
+    pair_inner = next(iter(pair_graph.values()))["inputs"]
+    assert "first_frame" not in pair_inner and torch.equal(pair_inner["last_frame"], last_img)
 
 
 def test_only_anchor_continuations_save_a_lead_in(monkeypatch):
@@ -351,10 +392,17 @@ def test_anchor_stage_node_holds_grafts_and_patches_the_model(monkeypatch):
     anchor = {"samples": torch.full((1, 24, 1, 2, 2), 7.0)}
     attended = []
     monkeypatch.setattr(keystone_attention, "install_keystone_attention", lambda model: attended.append(model) or model)
-    model, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_numbered_context()), anchor=anchor).values
+    model, latent, second = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_numbered_context()), anchor=anchor).values
+    assert second is None
     assert _streams(latent)[0][0, 0, :8, 0, 0].tolist() == [7, 2, 3, 4, 5, 6, 7, 0]
     # Keystone Attention goes on the model of an anchored task, with the restore.
     assert len(attended) == 1 and model.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)]
+    # SelfLift passes second_model: low_model gets Keystone Attention only, high_model gets attention + restore.
+    attended.clear()
+    low_m, _, high_m = runtime.EasyH3NativeAnchor.execute(
+        _Model(), _av(22), _sliced(_numbered_context()), anchor=anchor, second_model=_Model(),
+    ).values
+    assert len(attended) == 2 and low_m.wrappers == [] and high_m.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)]
     # The restore puts back both the first latent the keystone replaced and the ones Context Noise changed.
     packed, shapes = comfy.utils.pack_latents(_streams(latent))
     sampled = model.wrapper_functions[anchor_core._RESTORE_KEY](lambda *args, **kwargs: torch.zeros_like(packed),
@@ -362,7 +410,7 @@ def test_anchor_stage_node_holds_grafts_and_patches_the_model(monkeypatch):
     assert comfy.utils.unpack_latents(sampled, shapes)[0][0, 0, :8, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 0, 0]
     # Of an imported or rebuilt predecessor, the whole overlap is held.
     for context in (_sliced(_numbered_context(), "imported_seed"), _numbered_context()):
-        _, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), context, anchor=anchor, noise=0.0).values
+        _, latent, _ = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), context, anchor=anchor, noise=0.0).values
         mask = _streams(latent, "noise_mask")[0]
         assert torch.all(mask[:, :, :12] == 0) and torch.all(mask[:, :, 12:] == 1)
     # With Keystone Attention off the keystone is only locked.
@@ -371,7 +419,7 @@ def test_anchor_stage_node_holds_grafts_and_patches_the_model(monkeypatch):
     assert attended == []
     # A task that restarts the anchor holds with Context Noise and puts the noised latents back;
     # it has no keystone, so no Keystone Attention.
-    model, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_av(12, 3.0))).values
+    model, latent, _ = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_av(12, 3.0))).values
     assert model.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)] and torch.all(_streams(latent)[0][:, :, 0] == 3)
     assert attended == []
     plain = _Model()

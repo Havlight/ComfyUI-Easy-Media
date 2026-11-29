@@ -239,6 +239,47 @@ def _low_resolution_inputs(
     return _pack(low_streams, nested), low_mask
 
 
+def _restore_low_anchor_latents(
+    samples: Any,
+    low_context_latent: dict[str, Any] | None,
+    height: int,
+    width: int,
+) -> Any:
+    """Restore clean held latents into SelfLift's saved low-resolution artifact."""
+    originals = (
+        low_context_latent.get("h3_anchor_low_originals")
+        if isinstance(low_context_latent, dict)
+        else None
+    )
+    if not isinstance(originals, dict) or not originals:
+        return samples
+    streams, nested = _streams(samples)
+    if not streams or streams[0].ndim != 5:
+        return samples
+    video = streams[0].clone()
+    done: list[int] = []
+    for slot, value in sorted(originals.items()):
+        if (
+            isinstance(value, torch.Tensor)
+            and value.ndim == 5
+            and value.shape[2] == 1
+            and 0 <= int(slot) < video.shape[2]
+            and value.shape[1] == video.shape[1]
+        ):
+            resized = _resize_video_spatial(
+                value, height, width, mode="trilinear"
+            ).to(device=video.device, dtype=video.dtype)
+            video[:, :, int(slot) : int(slot) + 1] = resized
+            done.append(int(slot))
+    if not done:
+        return samples
+    logging.getLogger("easy_media.h3_anchor").info(
+        "Anchor restore: put the held latent(s) %s back into the low-resolution output",
+        done,
+    )
+    return _pack([video] + streams[1:], nested)
+
+
 def _video_context_prefix_steps(noise_mask: Any | None) -> int | None:
     """Return the temporal extent of a partially preserved video prefix."""
     if noise_mask is None:
@@ -516,6 +557,9 @@ def progressive_sample_h3(
     low_streams, nested = _streams(transition.pop("state"))
     x0_streams, _ = _streams(transition.pop("x0"))
     low_clean = model.model.process_latent_out(_pack(x0_streams, nested))
+    low_clean = _restore_low_anchor_latents(
+        low_clean, low_context_latent, low_height, low_width
+    )
     low_result = latent_image.copy()
     low_result["samples"] = low_clean.to(
         device=comfy.model_management.intermediate_device(),

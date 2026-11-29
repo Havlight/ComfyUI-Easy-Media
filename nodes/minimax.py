@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import time
 from pathlib import Path
@@ -2342,6 +2343,16 @@ class EasyMiniMaxH3ToVideo(io.ComfyNode):
                         "It replaces the first reference video, which the plan keeps for it."
                     ),
                 ),
+                io.Boolean.Input(
+                    "skip_first_frame",
+                    default=False,
+                    optional=True,
+                    advanced=True,
+                    tooltip=(
+                        "Internal: omit the first-frame image in multi_frames mode on a "
+                        "continuation so its vision and keyframe tokens do not fight the overlap."
+                    ),
+                ),
             ],
             outputs=[
                 io.Conditioning.Output("positive"),
@@ -2368,6 +2379,7 @@ class EasyMiniMaxH3ToVideo(io.ComfyNode):
         ref_image_size: list[str] | str = "match",
         video_soundtracks: list[str] | str = "",
         locked_video: list[Any] | Any | None = None,
+        skip_first_frame: list[bool] | bool = False,
     ) -> io.NodeOutput:
         selected_mode = str(_first_input(mode, "reference"))
         frame_modes = {"multi_frames", "last_frame"}
@@ -2407,6 +2419,7 @@ class EasyMiniMaxH3ToVideo(io.ComfyNode):
             progress_value = min(progress_total, progress_value + count)
             progress.update_absolute(progress_value, progress_total)
 
+        drop_first_frame = bool(_first_input(skip_first_frame, False))
         has_audio_or_video = bool(video_inputs or standalone_audios)
         has_media = bool(expanded_images or has_audio_or_video)
         use_frame_subgraph = selected_mode in frame_modes and not has_audio_or_video
@@ -2420,7 +2433,13 @@ class EasyMiniMaxH3ToVideo(io.ComfyNode):
                 "length": target_length,
             }
             if selected_mode == "multi_frames" and expanded_images:
-                node_inputs["first_frame"] = expanded_images[0]
+                if drop_first_frame:
+                    logging.getLogger("easy_media.h3_motion_context").warning(
+                        "Continuation: skipped first-frame image before H3 conditioning "
+                        "so its vision and keyframe tokens do not fight the carried-over overlap"
+                    )
+                else:
+                    node_inputs["first_frame"] = expanded_images[0]
             if selected_mode == "last_frame" and expanded_images:
                 node_inputs["last_frame"] = expanded_images[-1]
             elif len(expanded_images) > 1:

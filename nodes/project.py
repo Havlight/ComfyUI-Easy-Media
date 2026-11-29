@@ -1541,6 +1541,9 @@ class EasyMultiTrackProject(io.ComfyNode):
                 "width": target_width if is_selflift else first_pass_width,
                 "height": target_height if is_selflift else first_pass_height,
                 "length": task_length, "ref_image_size": ref_image_size,
+                **({"skip_first_frame": True}
+                   if uses_context and native_plans[task_index].parent_segment_id is not None and generation_mode == "multi_frames"
+                   else {}),
             }
             if generation_mode == "reference":
                 conditioning_inputs.update({
@@ -1655,6 +1658,7 @@ class EasyMultiTrackProject(io.ComfyNode):
             # Apply external audio locks after copying context, on the inherited clock.
 
             first_pass_sampling_model = task_model
+            selflift_high_anchor_model = None
             if has_context_continuity:
                 report_segment_step(0.22)
                 if anchor is not None:
@@ -1667,10 +1671,13 @@ class EasyMultiTrackProject(io.ComfyNode):
                         noise=anchor.noise,
                         attention=anchor.attention,
                         freeze_audio=False,
+                        **({"second_model": task_second_model} if is_selflift else {}),
                         **({"anchor": prepared_native.out(5 if has_second_pass else 4)} if anchored else {}),
                     )
                     first_pass_sampling_model = anchor_stage.out(0)
                     initial_latent = anchor_stage.out(1)
+                    if is_selflift:
+                        selflift_high_anchor_model = anchor_stage.out(2)
                 elif uses_swap:
                     context_swap = graph.node(
                         "easy MiniMaxH3ContextSwap",
@@ -1737,16 +1744,8 @@ class EasyMultiTrackProject(io.ComfyNode):
                     "enabled_tiling": tiling_enabled,
                     "tile_count": tile_count,
                 }
-                if has_context_continuity and anchor is not None:
-                    # The anchored latent is at the target size. The high-resolution stage gets the
-                    # same keystone attention and restore on its own model; the low-resolution stage
-                    # holds the low-resolution tail with the low-resolution keystone.
-                    selflift_inputs["highres_model"] = graph.node(
-                        "easy h3NativeAnchor", id=f"selflift_high_anchor_{task_index}",
-                        model=task_second_model, latent=prepared_native.out(0),
-                        context_latent=first_pass_context_latent, noise=anchor.noise,
-                        attention=anchor.attention, freeze_audio=False,
-                        **({"anchor": prepared_native.out(4)} if anchored else {})).out(0)
+                if selflift_high_anchor_model is not None:
+                    selflift_inputs["highres_model"] = selflift_high_anchor_model
                 if has_context_continuity and uses_swap:
                     selflift_inputs["highres_model"] = graph.node(
                         "easy h3NativeDriftModel", id=f"native_selflift_high_drift_{task_index}",
@@ -1769,6 +1768,7 @@ class EasyMultiTrackProject(io.ComfyNode):
                         previous_low_context_latent if anchor is None else graph.node(
                             "easy h3NativeAnchorLowContext", id=f"selflift_low_anchor_{task_index}",
                             context_latent=previous_low_context_latent,
+                            noise=anchor.noise,
                             **({"anchor": prepared_native.out(5)} if anchored else {})).out(0))
                 if previous_artifact is not None:
                     selflift_inputs["previous"] = previous_artifact

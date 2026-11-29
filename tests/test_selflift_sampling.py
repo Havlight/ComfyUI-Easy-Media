@@ -243,3 +243,28 @@ def test_highres_tiling_patches_only_when_enabled(monkeypatch):
     assert calls == [
         (model, [(1, 24, 3, 4, 6), (1, 32, 2, 9)])
     ]
+
+
+def test_restore_low_anchor_latents_puts_clean_held_latents_back(monkeypatch):
+    _install_nested_tensor(monkeypatch)
+    sampled_video = torch.full((1, 24, 4, 4, 6), 99.0)
+    sampled_audio = torch.full((1, 32, 2, 9), 5.0)
+    low_context = {
+        "h3_anchor_low_originals": {
+            0: torch.full((1, 24, 1, 4, 6), 1.0),
+            1: torch.full((1, 24, 1, 8, 12), 2.0),
+        }
+    }
+
+    restored = sampling._restore_low_anchor_latents(
+        _NestedTensor((sampled_video, sampled_audio)),
+        low_context,
+        4,
+        6,
+    )
+    video, audio = restored.unbind()
+    assert torch.all(video[:, :, 0] == 1.0)
+    assert torch.allclose(video[:, :, 1], torch.full_like(video[:, :, 1], 2.0))
+    assert torch.all(video[:, :, 2:] == 99.0)
+    assert torch.equal(audio, sampled_audio)
+    assert torch.all(sampled_video == 99.0)

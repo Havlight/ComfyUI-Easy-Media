@@ -50,6 +50,7 @@ AUDIO_TICKS_PER_FRAME = 5.0 / 3.0
 # sound takes over. Its last ticks are let go gradually (NikoDemon80's sound_release in
 # ComfyUI-H3-Motion-Context): a hard switch pops on noisy sound like water or wind.
 AUDIO_RELEASE_TICKS = 12
+LOW_ORIGINALS_KEY = "h3_anchor_low_originals"
 _RESTORE_KEY = "easy_media_h3_anchor_restore"
 
 
@@ -141,12 +142,14 @@ def anchor_hold_latent(
 
 
 def anchor_low_context(context_latent: dict[str, Any], context_frames: int, held_frames: int,
-                       keystone: torch.Tensor | None = None) -> dict[str, Any]:
+                       keystone: torch.Tensor | None = None, noise: float = 0.0) -> dict[str, Any]:
     """The start SelfLift's low-resolution stage holds: the held latents of the previous task's
     low-resolution tail, with the low-resolution keystone in the first.
 
     SelfLift writes the end of its low context over the held start of the downsized latent, so
-    the context is cut to the held latents here.
+    the context is cut to the held latents here. The clean held latents that the keystone or
+    Context Noise alters are attached under ``LOW_ORIGINALS_KEY`` so SelfLift can restore its
+    saved low-resolution artifact without altering the trajectory lifted to high resolution.
     """
     who = "easy h3 anchor low context"
     blocks, _, covered = _video_tail_from_latent(context_latent, int(context_frames))
@@ -155,15 +158,22 @@ def anchor_low_context(context_latent: dict[str, Any], context_frames: int, held
     held_steps = _steps_for_frames(int(held_frames))
     if held_steps is None or int(held_frames) > int(context_frames):
         raise ValueError(f"{who}: {held_frames} held frames do not end on a latent within the overlap")
-    video = torch.cat(blocks, dim=2)[:, :, :held_steps].clone()
+    clean = torch.cat(blocks, dim=2)[:, :, :held_steps]
+    video = clean.clone()
+    originals = {index: clean[:, :, index:index + 1].clone() for index, _ in context_noise_ramp(held_steps, noise)}
     if keystone is not None:
         if keystone.ndim != 5 or keystone.shape[2] != 1:
             raise ValueError(f"{who}: expected the keystone as [B, C, 1, H, W]")
         if keystone.shape[1] != video.shape[1] or keystone.shape[3:] != video.shape[3:]:
             raise ValueError(f"{who}: the keystone {tuple(keystone.shape)} does not match the context {tuple(video.shape)}")
+        originals[0] = clean[:, :, 0:1].clone()
         video[:, :, 0:1] = keystone.to(device=video.device, dtype=video.dtype)
     output = context_latent.copy()
     output["samples"] = _official_nested_tensor((video, *_streams_from_latent(context_latent)[1:]))
+    if originals:
+        output[LOW_ORIGINALS_KEY] = originals
+    else:
+        output.pop(LOW_ORIGINALS_KEY, None)
     return output
 
 
