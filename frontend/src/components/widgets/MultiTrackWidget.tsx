@@ -856,6 +856,8 @@ export function MultiTrackWidget({ value, onChange, app, node }: Readonly<ReactW
       const endFrame = requestedEndFrame === undefined
         ? startFrame + Math.max(1, secondsToFrame(5, data.frame_rate))
         : Math.max(startFrame + 1, Math.round(requestedEndFrame))
+      const inherited = getInheritedTaskSegmentContent(track.segments, startFrame, track.task_mode ?? 'default')
+      const adjacentContinuation = data.h3_native && track.segments.some((segment) => segment.end_frame === startFrame)
       const nextSegment: MultiTrackSegment = {
         id: uuid(),
         start_frame: startFrame,
@@ -863,8 +865,8 @@ export function MultiTrackWidget({ value, onChange, app, node }: Readonly<ReactW
         color: track.color,
         content: {
           media_type: 'none' as const,
-          ...getInheritedTaskSegmentContent(track.segments, startFrame, track.task_mode ?? 'default'),
-          ...(data.h3_native && track.segments.some((segment) => segment.end_frame === startFrame)
+          ...inherited,
+          ...(adjacentContinuation && (!inherited.continuity_mode || inherited.continuity_mode === 'shot')
             ? { continuity_mode: 'context_anchor' as const } : {}),
           images: images ?? [],
         },

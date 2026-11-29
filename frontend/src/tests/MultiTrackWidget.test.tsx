@@ -654,6 +654,24 @@ describe('MultiTrackWidget', () => {
       .toEqual([[0, 'shot'], [124, 'context_anchor']])
   })
 
+  it('preserves Drift continuity when appending a task after a Drift task in an H3 native timeline', () => {
+    const data = createDefaultTrackData()
+    data.h3_native = { version: 2 }
+    data.total_length = 243
+    data.tracks[0].segments = [
+      { id: 'task-first', start_frame: 0, end_frame: 124, color: data.tracks[0].color, content: { media_type: 'none', continuity_mode: 'shot' } },
+      { id: 'task-second', start_frame: 124, end_frame: 243, color: data.tracks[0].color, content: { media_type: 'none', continuity_mode: 'context_drift' } },
+    ]
+    const onChange = vi.fn()
+    render(<MultiTrackWidget {...widgetProps()} node={{ widgets: [{ name: 'format', value: 'MiniMax' }] }}
+      value={data} onChange={onChange} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'append task' }))
+    const updated = onChange.mock.lastCall?.[0] as TrackData
+    expect(updated.tracks[0].segments.map((segment) => [segment.start_frame, segment.content.continuity_mode]))
+      .toEqual([[0, 'shot'], [124, 'context_drift'], [243, 'context_drift']])
+  })
+
   it('creates a task segment containing a dropped image', () => {
     const data = createDefaultTrackData()
     data.tracks[0].segments = []
