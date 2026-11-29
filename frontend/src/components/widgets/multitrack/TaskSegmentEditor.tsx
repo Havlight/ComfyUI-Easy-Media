@@ -29,6 +29,7 @@ import { continuityModeChangePatch, isDriftTaperCustomized, isDriftTaperEligible
 import { isH3Continuation, parseH3Seconds, snapH3NativeDuration } from '@/lib/h3-native-timing'
 import {
   H3_MEDIA_REFERENCE_LIMIT,
+  h3FrameImageRoles,
   h3NextTaskStart,
   h3PlanFromSlots,
   h3ReferenceLabels,
@@ -406,8 +407,24 @@ export function TaskSegmentEditor({
     mediaTracks, segment, h3NextTaskStart(trackSegments ?? [segment], segment), { frameRate },
   ), [mediaTracks, segment, trackSegments, frameRate])
   const referencePlan = useMemo(() => h3PlanFromSlots(segment, referenceSlots), [segment, referenceSlots])
+  const isFrameContinuation = segment.id !== firstTaskSegmentId && isH3Continuation(segment)
   const promptResources = useMemo<PromptReferenceResource[]>(() => {
     if (format !== 'MiniMax') return genericPromptResources
+    if (mode === 'passthrough') return []
+    const genericImages = genericPromptResources.filter((resource) => resource.type === 'image')
+    if (mode !== 'ref' && mode !== 'edit') {
+      const roles = h3FrameImageRoles(genericImages.length, mode, isFrameContinuation)
+      return genericImages.flatMap((resource, index) => {
+        const { picture } = roles[index]
+        if (picture === null) return []
+        return [{
+          ...resource,
+          index: picture,
+          label: t('multitrack.referencePicture', { n: picture }),
+          token: `<Picture ${picture}>`,
+        }]
+      })
+    }
     const labels = h3ReferenceLabels(referencePlan)
     const trackName = (reference: H3MediaReference) => reference.kind === 'upload'
       ? reference.source.file_name ?? reference.source.file_path ?? reference.source.local_path ?? reference.source.url ?? ''
@@ -419,9 +436,7 @@ export function TaskSegmentEditor({
         : trackName(reference)
     const presentation = (type: 'video' | 'audio') => getSegmentTrackPresentation(type).waveformColor
       ?? getSegmentTrackPresentation(type).backgroundColor
-    const imageResources = genericPromptResources
-      .filter((resource) => resource.type === 'image')
-      .map((resource) => ({ ...resource, token: `<Picture ${resource.index}>` }))
+    const imageResources = genericImages.map((resource) => ({ ...resource, token: `<Picture ${resource.index}>` }))
     const soundtrackResources = referencePlan.videos.flatMap((reference, index) => {
       const label = labels.video_soundtracks[index]
       if (!label) return []
@@ -447,7 +462,7 @@ export function TaskSegmentEditor({
       token: `<Video ${index + 1}>`, color: presentation('video'),
     }))
     return [...imageResources, ...soundtrackResources, ...audioResources, ...videoResources]
-  }, [format, genericPromptResources, referencePlan, mediaTracks, t])
+  }, [format, mode, isFrameContinuation, genericPromptResources, referencePlan, mediaTracks, t])
 
   useEffect(() => {
     setDurationInput(formattedDuration)

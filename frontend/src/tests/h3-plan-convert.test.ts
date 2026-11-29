@@ -78,20 +78,37 @@ describe('H3 plan conversion for the skill', () => {
           id: 's02', seconds: 5, mode: 'ref', continuity: 'context_drift',
           images: ['previous_frame', { input: 'refs/alice.png' }], audios: [{ input: 'voice/line.wav' }],
         },
+        {
+          id: 's03', seconds: 5, continuity: 'context_anchor',
+          images: [{ input: 'refs/skipped.png' }, { input: 'refs/mid.png' }, { input: 'refs/end.png' }],
+        },
+        {
+          id: 's04', seconds: 5, mode: 'l2v',
+          images: [{ input: 'refs/ignored.png' }, { input: 'refs/tail.png' }],
+        },
       ],
       tracks: [{ id: 'v1', type: 'video', clips: [{ input: 'clips/dance.mp4', at: 's02' }] }],
     }, 'MiniMax', t, fetcher)
 
     expect(conversion.errors).toEqual([])
-    // Default tasks take only the first and last image as frames.
+    // Default and L2V tasks number <Picture N> by the active frames actually sent to H3 conditioning.
     expect(conversion.tasks.map((row) => row.labels)).toEqual([
-      { '<Picture 1>': 'first frame: a.png', '<Picture 2>': 'unused in default: b.png', '<Picture 3>': 'last frame: c.png' },
+      { '<Picture 1>': 'first frame: a.png', 'image 2': 'unused in default: b.png', '<Picture 2>': 'last frame: c.png' },
       {
         '<Picture 1>': "previous task's last frame",
         '<Picture 2>': 'alice.png',
         '<Video 1>': 'dance.mp4 (video track v1, track window)',
         '<Audio 1>': 'soundtrack of <Video 1>',
         '<Audio 2>': 'line.wav',
+      },
+      {
+        'image 1': 'unused (skipped on continuation): skipped.png',
+        'image 2': 'unused in default: mid.png',
+        '<Picture 1>': 'last frame: end.png',
+      },
+      {
+        'image 1': 'unused in l2v: ignored.png',
+        '<Picture 1>': 'last frame: tail.png',
       },
     ])
   })

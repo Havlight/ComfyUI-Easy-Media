@@ -1126,9 +1126,10 @@ describe('TaskSegmentEditor', () => {
     const onContentChange = vi.fn()
     const voice = { ...videoSegment(0, 3), id: 'voice', content: { media_type: 'audio' as const, file_path: 'voice.wav' } }
     const hum = { ...videoSegment(0, 3), id: 'hum', content: { media_type: 'audio' as const, file_path: 'hum.wav' } }
+    const refSegment = { ...taskSegment(), content: { ...taskSegment().content, task_mode: 'ref' as const } }
     render(
       <TaskSegmentEditor
-        segment={taskSegment()}
+        segment={refSegment}
         format="MiniMax"
         mediaTracks={[
           mediaTrack('audio', [voice]),
@@ -1153,6 +1154,52 @@ describe('TaskSegmentEditor', () => {
 
     fireEvent.keyDown(prompt, { key: 'Enter' })
     expect(onContentChange).toHaveBeenLastCalledWith({ user_prompt: '<Picture 1>' })
+  })
+
+  it('numbers MiniMax frame-mode Picture resources to match H3 conditioning and skips continuation first frames', () => {
+    const first = taskSegment()
+    first.content.images = [
+      { id: 'a', source_type: 'input', file_path: 'a.png', file_name: 'a.png' },
+      { id: 'b', source_type: 'input', file_path: 'b.png', file_name: 'b.png' },
+      { id: 'c', source_type: 'input', file_path: 'c.png', file_name: 'c.png' },
+    ]
+    const tracks = [mediaTrack('video', [videoSegment(0, 6)])]
+    const { rerender } = render(
+      <TaskSegmentEditor segment={first} trackSegments={[first]} format="MiniMax" mediaTracks={tracks} onContentChange={vi.fn()} />,
+    )
+
+    inputEditable(screen.getByRole('textbox', { name: 'Prompt' }), '@')
+    expect(optionTexts()).toEqual(['Picture 1a.png', 'Picture 2c.png'])
+
+    const continuation = {
+      ...secondTaskSegment(),
+      content: {
+        ...secondTaskSegment().content,
+        continuity_mode: 'context_anchor' as const,
+        images: [
+          { id: 'skip', source_type: 'input' as const, file_path: 'skip.png', file_name: 'skip.png' },
+          { id: 'tail', source_type: 'input' as const, file_path: 'tail.png', file_name: 'tail.png' },
+        ],
+      },
+    }
+    rerender(
+      <TaskSegmentEditor
+        segment={continuation}
+        trackSegments={[first, continuation]}
+        format="MiniMax"
+        mediaTracks={tracks}
+        onContentChange={vi.fn()}
+      />,
+    )
+    inputEditable(screen.getByRole('textbox', { name: 'Prompt' }), '@')
+    expect(optionTexts()).toEqual(['Picture 1tail.png'])
+
+    const l2v = { ...first, content: { ...first.content, task_mode: 'l2v' as const } }
+    rerender(
+      <TaskSegmentEditor segment={l2v} trackSegments={[l2v]} format="MiniMax" mediaTracks={tracks} onContentChange={vi.fn()} />,
+    )
+    inputEditable(screen.getByRole('textbox', { name: 'Prompt' }), '@')
+    expect(optionTexts()).toEqual(['Picture 1c.png'])
   })
 
   it('shows the reference tabs and explains that other modes use no reference media', () => {

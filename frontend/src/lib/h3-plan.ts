@@ -30,6 +30,7 @@ import { buildH3PlanLoras, exportH3PlanLoras, type H3PlanLora, type H3PlanLoraIm
 import {
   H3_MEDIA_REFERENCE_LIMIT,
   H3_TRACK_SOURCE,
+  h3FrameImageRoles,
   h3NextTaskStart,
   h3PlaceholderKey,
   h3ReferenceLabels,
@@ -796,12 +797,16 @@ function buildContent(
   return content
 }
 
-function referenceCounts(data: TrackData, segment: MultiTrackSegment): { images: number; videos: number; audios: number; labels: ReturnType<typeof h3ReferenceLabels>; sources: Record<string, string> } {
+function referenceCounts(
+  data: TrackData,
+  segment: MultiTrackSegment,
+  continuation: boolean,
+): { images: number; videos: number; audios: number; sources: Record<string, string> } {
   const plan = planH3TaskReferences(data.tracks, segment, h3NextTaskStart(orderedTasks(data), segment), { frameRate: data.frame_rate })
   const labels = h3ReferenceLabels(plan)
   return {
-    images: plan.images.length, videos: plan.videos.length, audios: plan.audios.length, labels,
-    sources: labelSources(data, segment.content.task_mode ?? 'default', plan, labels),
+    images: plan.images.length, videos: plan.videos.length, audios: plan.audios.length,
+    sources: labelSources(data, segment.content.task_mode ?? 'default', plan, labels, continuation),
   }
 }
 
@@ -827,22 +832,24 @@ function mediaSource(data: TrackData, reference: H3MediaReference): string {
 
 /**
  * What each prompt label stands for, for agents writing prompts. Default and L2V tasks take
- * only frames: the first and last image (L2V: the last), so other images and media get none.
+ * only frames: the first and last image (continuations skip the first; L2V takes the last),
+ * numbered in the `<Picture N>` order H3 conditioning actually receives.
  */
 function labelSources(
   data: TrackData,
   mode: MultiTrackTaskMode,
   plan: H3TaskReferencePlan,
   labels: ReturnType<typeof h3ReferenceLabels>,
+  continuation: boolean,
 ): Record<string, string> {
   if (mode === 'passthrough') return {}
   const images = plan.images.map(imageSource)
   if (mode !== 'ref' && mode !== 'edit') {
-    const last = images.length - 1
+    const roles = h3FrameImageRoles(images.length, mode, continuation)
     return Object.fromEntries(images.map((name, index) => {
-      const role = index === last && (index > 0 || mode === 'l2v') ? 'last frame'
-        : index === 0 && mode !== 'l2v' ? 'first frame' : `unused in ${mode}`
-      return [`<${labels.images[index]}>`, `${role}: ${name}`]
+      const { picture, role } = roles[index]
+      const key = picture !== null ? `<Picture ${picture}>` : `image ${index + 1}`
+      return [key, `${role}: ${name}`]
     }))
   }
   const sources: Record<string, string> = {}
@@ -855,15 +862,14 @@ function labelSources(
   return sources
 }
 
-function promptTagIssues(prompt: string, labels: ReturnType<typeof h3ReferenceLabels>, context: ImportContext) {
-  const known = new Set([...labels.images, ...labels.videos, ...labels.audios,
-    ...labels.video_soundtracks.filter((label): label is string => label !== null)])
+function promptTagIssues(prompt: string, mode: MultiTrackTaskMode, sources: Record<string, string>, context: ImportContext) {
+  if (mode === 'passthrough') return
   const missing = new Set<string>()
   for (const match of prompt.matchAll(PROMPT_TAG)) {
-    const label = `${match[1]} ${match[2]}`
-    if (!known.has(label)) missing.add(label)
+    const tag = `<${match[1]} ${match[2]}>`
+    if (!(tag in sources)) missing.add(tag)
   }
-  for (const label of missing) issue(context, 'warning', 'prompt_reference', { tag: `<${label}>` })
+  for (const tag of missing) issue(context, 'warning', 'prompt_reference', { tag })
 }
 
 function sameSegment(left: MultiTrackSegment, right: MultiTrackSegment): boolean {
@@ -1379,8 +1385,9 @@ export function buildH3PlanImport(
           seconds: round3((segment.end_frame - segment.start_frame) / fps),
         })
       }
-      const counts = referenceCounts(data!, segment)
-      promptTagIssues(getSelectedTaskUserPrompt(segment.content), counts.labels, context)
+      const mode = segment.content.task_mode ?? 'default'
+      const counts = referenceCounts(data!, segment, index > 0 && isH3Continuation(segment))
+      promptTagIssues(getSelectedTaskUserPrompt(segment.content), mode, counts.sources, context)
       const old = existing.get(segment.id)
       rows.push({
         id: segment.id,
@@ -1389,7 +1396,7 @@ export function buildH3PlanImport(
         seconds: round3((segment.end_frame - segment.start_frame) / fps),
         ...(old && old.end_frame - old.start_frame !== segment.end_frame - segment.start_frame
           ? { beforeSeconds: round3((old.end_frame - old.start_frame) / fps) } : {}),
-        mode: segment.content.task_mode ?? 'default',
+        mode,
         continuity: segment.content.continuity_mode ?? 'shot',
         images: counts.images,
         videos: counts.videos,

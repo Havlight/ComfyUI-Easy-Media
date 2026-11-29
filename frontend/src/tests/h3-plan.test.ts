@@ -379,6 +379,22 @@ describe('H3 plan files', () => {
 
     expect(codes(result)).toEqual(['warning:1:unknown_field', 'warning:1:prompt_reference'])
     expect(result.issues[1].params).toEqual({ tag: '<Audio 3>' })
+
+    // Frame modes only expose active frame <Picture N> tags (skipping first frame on continuations, no media tags).
+    const frameWarnings = importPlan(otherWorkflow(), { version: 1, tasks: [
+      { seconds: 5, mode: 'default', prompt: '<Picture 1> to <Picture 3> with <Video 1>',
+        images: [{ input: 'a.png' }, { input: 'b.png' }, { input: 'c.png' }] },
+      { seconds: 5, mode: 'default', continuity: 'context_anchor', prompt: '<Picture 1> continues',
+        images: [{ input: 'skipped.png' }] },
+      { seconds: 5, mode: 'l2v', prompt: '<Picture 1> and <Picture 2>',
+        images: [{ input: 'ignored.png' }, { input: 'tail.png' }] },
+    ] })
+    expect(frameWarnings.issues.filter((item) => item.code === 'prompt_reference')).toEqual([
+      { level: 'warning', task: 1, code: 'prompt_reference', params: { tag: '<Picture 3>' } },
+      { level: 'warning', task: 1, code: 'prompt_reference', params: { tag: '<Video 1>' } },
+      { level: 'warning', task: 2, code: 'prompt_reference', params: { tag: '<Picture 1>' } },
+      { level: 'warning', task: 3, code: 'prompt_reference', params: { tag: '<Picture 2>' } },
+    ])
   })
 
   it('merges issues that say the same thing about several tasks', () => {

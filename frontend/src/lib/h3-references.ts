@@ -56,6 +56,12 @@ export interface H3ReferenceLabels {
   audios: string[]
 }
 
+export interface H3FrameImageRole {
+  /** 1-based `<Picture N>` number sent to H3 Qwen3-VL conditioning, or null when unused. */
+  picture: number | null
+  role: 'first frame' | 'last frame' | 'unused (skipped on continuation)' | 'unused in default' | 'unused in l2v'
+}
+
 export interface H3TaskReferencePlan {
   images: MultiTrackTaskImage[]
   videos: H3MediaReference[]
@@ -384,6 +390,30 @@ export function h3ReferenceLabels(plan: H3TaskReferencePlan): H3ReferenceLabels 
     video_soundtracks: soundtracks,
     audios: plan.audios.map((_, index) => `Audio ${audioNumber + index + 1}`),
   }
+}
+
+/**
+ * How H3 frame modes (`default` / `l2v`) assign active images to conditioning slots and `<Picture N>` tags.
+ * Continuations in `default` skip the first-frame image; `l2v` only uses the last image.
+ */
+export function h3FrameImageRoles(
+  count: number,
+  mode: 'default' | 'l2v',
+  continuation: boolean,
+): H3FrameImageRole[] {
+  const last = count - 1
+  return Array.from({ length: count }, (_, index): H3FrameImageRole => {
+    if (mode === 'l2v') {
+      return index === last ? { picture: 1, role: 'last frame' } : { picture: null, role: 'unused in l2v' }
+    }
+    if (continuation) {
+      if (index === 0) return { picture: null, role: 'unused (skipped on continuation)' }
+      return index === last ? { picture: 1, role: 'last frame' } : { picture: null, role: 'unused in default' }
+    }
+    if (index === 0) return { picture: 1, role: 'first frame' }
+    if (index === last) return { picture: 2, role: 'last frame' }
+    return { picture: null, role: 'unused in default' }
+  })
 }
 
 /** The start of the task that follows `segment` on the task track, if any. */
