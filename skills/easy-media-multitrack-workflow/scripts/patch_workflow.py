@@ -223,7 +223,7 @@ def validate_track_data(
                     raise WorkflowError(
                         f"{where}.content.continuity_mode must be 'shot', 'context', 'context_drift' or 'context_anchor'"
                     )
-            # Keep these ranges in sync with utils/h3_drift_taper.py.
+            # The same ranges as utils/h3_drift_taper.py; tests/fixtures/h3_continuity_settings.json checks both.
             if track_type == "task" and "drift_taper_steps" in content:
                 steps = content.get("drift_taper_steps")
                 if isinstance(steps, bool) or not isinstance(steps, int) or not 0 <= steps <= 12:
@@ -240,7 +240,7 @@ def validate_track_data(
             if track_type == "task" and "drift_taper_low_only" in content:
                 if not isinstance(content.get("drift_taper_low_only"), bool):
                     raise WorkflowError(f"{where}.content.drift_taper_low_only must be a boolean")
-            # Keep these values in sync with utils/h3_anchor.py.
+            # The same values as utils/h3_anchor.py; tests/fixtures/h3_continuity_settings.json checks both.
             if track_type == "task" and "anchor_noise" in content:
                 noise = content.get("anchor_noise")
                 if isinstance(noise, bool) or noise not in ANCHOR_NOISE_CHOICES:

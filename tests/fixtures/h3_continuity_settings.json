@@ -1,0 +1,32 @@
+{
+  "about": "Per-task Anchor and Drift settings, as the backend (utils/h3_anchor.py, utils/h3_drift_taper.py), the editor (frontend/src/lib/h3-anchor.ts, h3-drift-taper.ts) and the skill's patch_workflow.py each implement them. 'accepted': the backend and the script take the fields as written. 'settings': what the backend reads, as [noise, attention, restart] for Anchor and [steps, floor, low_only] for Drift; null when the mode has no such settings. 'stored': the fields the editor keeps after normalization.",
+  "cases": [
+    {"name": "anchor defaults", "mode": "context_anchor", "fields": {}, "accepted": true, "settings": [1.0, true, false], "stored": {}},
+    {"name": "anchor noise off", "mode": "context_anchor", "fields": {"anchor_noise": 0}, "accepted": true, "settings": [0.0, true, false], "stored": {"anchor_noise": 0}},
+    {"name": "anchor default noise is not stored", "mode": "context_anchor", "fields": {"anchor_noise": 1}, "accepted": true, "settings": [1.0, true, false], "stored": {}},
+    {"name": "anchor noise and attention off", "mode": "context_anchor", "fields": {"anchor_noise": 0.6, "anchor_attention": false}, "accepted": true, "settings": [0.6, false, false], "stored": {"anchor_noise": 0.6, "anchor_attention": false}},
+    {"name": "anchor attention on is not stored", "mode": "context_anchor", "fields": {"anchor_attention": true}, "accepted": true, "settings": [1.0, true, false], "stored": {}},
+    {"name": "anchor restart has no attention", "mode": "context_anchor", "fields": {"anchor_restart": true, "anchor_attention": false, "anchor_noise": 0.8}, "accepted": true, "settings": [0.8, true, true], "stored": {"anchor_noise": 0.8, "anchor_restart": true}},
+    {"name": "anchor restart false is not stored", "mode": "context_anchor", "fields": {"anchor_restart": false}, "accepted": true, "settings": [1.0, true, false], "stored": {}},
+    {"name": "anchor noise off the list", "mode": "context_anchor", "fields": {"anchor_noise": 0.5}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "anchor noise as text", "mode": "context_anchor", "fields": {"anchor_noise": "0.8"}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "anchor noise as a boolean", "mode": "context_anchor", "fields": {"anchor_noise": true}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "anchor attention as text", "mode": "context_anchor", "fields": {"anchor_attention": "off"}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "anchor attention as a number", "mode": "context_anchor", "fields": {"anchor_attention": 0}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "anchor restart as text", "mode": "context_anchor", "fields": {"anchor_restart": "yes"}, "accepted": false, "settings": null, "stored": {}},
+
+    {"name": "drift defaults", "mode": "context_drift", "fields": {}, "accepted": true, "settings": [4, 0.0, false], "stored": {}},
+    {"name": "drift taper and floor", "mode": "context_drift", "fields": {"drift_taper_steps": 6, "drift_taper_floor": 0.4}, "accepted": true, "settings": [6, 0.4, false], "stored": {"drift_taper_steps": 6, "drift_taper_floor": 0.4}},
+    {"name": "drift defaults are not stored", "mode": "context_drift", "fields": {"drift_taper_steps": 4, "drift_taper_floor": 0}, "accepted": true, "settings": [4, 0.0, false], "stored": {}},
+    {"name": "drift without a taper has no floor or stage", "mode": "context_drift", "fields": {"drift_taper_steps": 0, "drift_taper_floor": 0.4, "drift_taper_low_only": true}, "accepted": true, "settings": [0, 0.0, false], "stored": {"drift_taper_steps": 0, "drift_taper_floor": 0.4, "drift_taper_low_only": true}},
+    {"name": "drift floor of 1 tapers nothing", "mode": "context_drift", "fields": {"drift_taper_floor": 1}, "accepted": true, "settings": [0, 0.0, false], "stored": {"drift_taper_floor": 1}},
+    {"name": "drift low resolution only", "mode": "context_drift", "fields": {"drift_taper_low_only": true}, "accepted": true, "settings": [4, 0.0, true], "stored": {"drift_taper_low_only": true}},
+    {"name": "drift too many steps", "mode": "context_drift", "fields": {"drift_taper_steps": 13}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "drift part of a step", "mode": "context_drift", "fields": {"drift_taper_steps": 1.5}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "drift steps as a boolean", "mode": "context_drift", "fields": {"drift_taper_steps": true}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "drift floor above 1", "mode": "context_drift", "fields": {"drift_taper_floor": 1.5}, "accepted": false, "settings": null, "stored": {}},
+    {"name": "drift stage as a number", "mode": "context_drift", "fields": {"drift_taper_low_only": 1}, "accepted": false, "settings": null, "stored": {}},
+
+    {"name": "another mode keeps neither", "mode": "context", "fields": {"anchor_noise": 0, "anchor_attention": false, "drift_taper_steps": 6}, "accepted": true, "settings": null, "stored": {}}
+  ]
+}
