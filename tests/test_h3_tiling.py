@@ -196,3 +196,43 @@ def test_tile_denoise_mask_rejects_mismatched_spatial_shape():
 
     with pytest.raises(ValueError, match="temporal/spatial shape"):
         tiling._tile_denoise_mask(mask, video, axis=4, start=0, end=8)
+
+
+def test_tiled_model_runs_spatial_tiling_before_existing_diffusion_wrappers():
+    class _Patcher:
+        def __init__(self):
+            self.model = tiling.comfy.model_base.MiniMaxH3()
+            self.model_options = {
+                "transformer_options": {
+                    "wrappers": {
+                        "diffusion_model": {
+                            "easy_media_h3_keystone_attention": [lambda *_a, **_k: None]
+                        }
+                    }
+                }
+            }
+
+        def clone(self):
+            copy = _Patcher()
+            copy.model = self.model
+            copy.model_options = {
+                "transformer_options": {
+                    "wrappers": {
+                        kind: dict(entries)
+                        for kind, entries in self.model_options["transformer_options"]["wrappers"].items()
+                    }
+                }
+            }
+            return copy
+
+        def add_wrapper_with_key(self, kind, key, wrapper):
+            wrappers = self.model_options["transformer_options"]["wrappers"].setdefault(kind, {})
+            wrappers.setdefault(key, []).append(wrapper)
+
+    original = _Patcher()
+    patched = tiling.tiled_model(original, [(1, 24, 4, 8, 12), (1, 32, 2, 10)], tile_count=2)
+    keys = list(patched.model_options["transformer_options"]["wrappers"]["diffusion_model"])
+    assert keys == ["selflift_high_resolution_tiling", "easy_media_h3_keystone_attention"]
+    assert list(original.model_options["transformer_options"]["wrappers"]["diffusion_model"]) == [
+        "easy_media_h3_keystone_attention"
+    ]

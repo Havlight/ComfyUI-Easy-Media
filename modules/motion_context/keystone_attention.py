@@ -235,6 +235,28 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
                          f"this model has {len(h3_blocks)}")
     noted = {"shares": False, "sparse": False, "layout": False}
 
+    def indices(topts: dict[str, Any], seq_len: int, device: Any) -> tuple[torch.Tensor, torch.Tensor] | None:
+        state = topts.get(KEY)
+        layout = topts.get("minimax_h3_layout")
+        if not state or state["key"] is None or layout is None or getattr(layout, "seq_len", None) != seq_len:
+            return None
+        cache_key = (id(layout), str(device))
+        if cache_key in state["cache"]:
+            return state["cache"][cache_key]
+        found = None
+        for start, end, kind in layout.segments:
+            if kind == "video" and state["key"].numel() == end - start:
+                found = ((torch.nonzero(state["key"]).flatten() + start).to(device),
+                         (torch.nonzero(state["context"]).flatten() + start).to(device))
+                break
+        state["cache"][cache_key] = found
+        if found is None and not noted["layout"]:
+            # A wrapper inside this one changed the video the blocks see (spatial tiles).
+            noted["layout"] = True
+            LOGGER.warning("Keystone attention: the model call's video rows are not the ones its noise mask "
+                           "describes (tiled sampling?); those calls run without the balance")
+        return found
+
     # ComfyUI's Model Sparse Attention swaps a block's whole attention for its sparse one, which
     # would skip this. On model calls where the balance applies, these blocks run with their
     # normal attention instead; every other block stays sparse.
@@ -253,8 +275,15 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
                 original = extra["original_block"]
 
                 def plain(a: dict[str, Any]) -> Any:
-                    state = (a.get("transformer_options") or {}).get(KEY)
-                    if a.get("attention") is not None and state and state.get("key") is not None:
+                    call_topts = a.get("transformer_options") or {}
+                    img = a.get("img")
+                    tokens = img[0] if isinstance(img, list) else img
+                    applies = (
+                        indices(call_topts, int(tokens.shape[0]), tokens.device) is not None
+                        if hasattr(tokens, "shape")
+                        else bool((call_topts.get(KEY) or {}).get("key") is not None)
+                    )
+                    if a.get("attention") is not None and applies:
                         a = {name: value for name, value in a.items() if name != "attention"}
                         if not noted["sparse"]:
                             noted["sparse"] = True
@@ -282,32 +311,13 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
             LOGGER.warning("Keystone attention: could not read the noise mask (%s); this call runs without it", error)
         transformer_options[KEY] = state
         if state["key"] is not None:
-            keep_dense(transformer_options)
+            try:
+                keep_dense(transformer_options)
+            except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as error:
+                LOGGER.warning("Keystone attention: could not keep blocks off sparse attention (%s)", error)
         return executor(x, timestep, context, transformer_options, *args, **kwargs)
 
     patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, KEY, wrapper)
-
-    def indices(topts: dict[str, Any], seq_len: int, device: Any) -> tuple[torch.Tensor, torch.Tensor] | None:
-        state = topts.get(KEY)
-        layout = topts.get("minimax_h3_layout")
-        if not state or state["key"] is None or layout is None or getattr(layout, "seq_len", None) != seq_len:
-            return None
-        cache_key = (id(layout), str(device))
-        if cache_key in state["cache"]:
-            return state["cache"][cache_key]
-        found = None
-        for start, end, kind in layout.segments:
-            if kind == "video" and state["key"].numel() == end - start:
-                found = ((torch.nonzero(state["key"]).flatten() + start).to(device),
-                         (torch.nonzero(state["context"]).flatten() + start).to(device))
-                break
-        state["cache"][cache_key] = found
-        if found is None and not noted["layout"]:
-            # A wrapper inside this one changed the video the blocks see (spatial tiles).
-            noted["layout"] = True
-            LOGGER.warning("Keystone attention: the model call's video rows are not the ones its noise mask "
-                           "describes (tiled sampling?); those calls run without the balance")
-        return found
 
     def note_shares(block: int) -> Callable[[torch.Tensor, torch.Tensor, torch.Tensor], None] | None:
         if noted["shares"]:

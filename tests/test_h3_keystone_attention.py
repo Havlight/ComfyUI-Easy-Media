@@ -202,3 +202,32 @@ def test_install_refuses_a_model_that_is_not_h3(comfy):
         ka.install_keystone_attention(_Patcher(types.SimpleNamespace(blocks=None)))
     with pytest.raises(ValueError, match="this model has 40"):
         ka.install_keystone_attention(_h3_model(40))
+
+
+def test_sparse_attention_is_kept_when_inner_layout_does_not_match(comfy):
+    model = _h3_model()
+    patched = ka.install_keystone_attention(model)
+    held = _mask({0: 0.0, 1: 0.0, 2: 0.0})
+    seen_attention = []
+
+    def sparse_block(args, extra):
+        return extra["original_block"]({**args, "attention": "sparse_producer"})
+
+    def run_call(token_count):
+        layout = types.SimpleNamespace(seq_len=token_count, segments=[(0, 3, "text"), (3, token_count, "video")])
+        topts = {"minimax_h3_layout": layout, "patches_replace": {"dit": {("double_block", 31): sparse_block}}}
+
+        def executor(x, timestep, context, transformer_options, **kwargs):
+            block_fn = transformer_options["patches_replace"]["dit"][("double_block", 31)]
+            block_fn({"img": torch.zeros(token_count, 32), "transformer_options": transformer_options},
+                     {"original_block": lambda a: seen_attention.append(a.get("attention"))})
+            return x
+
+        video = torch.zeros(1, 24, 4, 4, 4)
+        patched.wrappers[ka.KEY](executor, [video, torch.zeros(1, 32, 2, 10)], None, None, topts, denoise_mask=held)
+
+    # Matching layout (19 tokens = 3 text + 16 video rows): sparse attention is stripped so balance applies.
+    run_call(19)
+    # Mismatched inner layout (11 tokens): Keystone Attention skips the call, so sparse attention stays on.
+    run_call(11)
+    assert seen_attention == [None, "sparse_producer"]
