@@ -808,7 +808,7 @@ describe('PreviewArea', () => {
     expect(continuitySelect.compareDocumentPosition(screen.getByTestId('task-mode-select')))
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     fireEvent.click(continuitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Context' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Context (legacy)' }))
 
     expect(onTrackSegmentsContentChange).toHaveBeenCalledWith([{
       segmentId: 'active-task',
@@ -850,7 +850,7 @@ describe('PreviewArea', () => {
     const view = render(<PreviewArea {...props} data={data} />)
 
     fireEvent.click(screen.getByTestId('task-continuity-mode-select'))
-    fireEvent.click(screen.getByRole('option', { name: 'Context' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Context (legacy)' }))
     expect(onTrackSegmentsContentChange.mock.lastCall?.[0]).toStrictEqual([{
       segmentId: 'active-task',
       patch: {

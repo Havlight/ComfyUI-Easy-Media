@@ -865,7 +865,7 @@ export function MultiTrackWidget({ value, onChange, app, node }: Readonly<ReactW
           media_type: 'none' as const,
           ...getInheritedTaskSegmentContent(track.segments, startFrame, track.task_mode ?? 'default'),
           ...(data.h3_native && track.segments.some((segment) => segment.end_frame === startFrame)
-            ? { continuity_mode: 'context' as const } : {}),
+            ? { continuity_mode: 'context_anchor' as const } : {}),
           images: images ?? [],
         },
       }

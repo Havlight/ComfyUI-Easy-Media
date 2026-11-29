@@ -25,7 +25,7 @@ describe('native editor transactions', () => {
     const { result } = renderHook(() => useEditor(initialData()))
     act(() => result.current.commitEdit(() => splitTrackSegmentAtFrame(result.current.data, 'a', 120)))
     expect(result.current.data.tracks[0].segments.map((s) => [s.start_frame, s.end_frame, s.content.continuity_mode]))
-      .toEqual([[0, 124, 'shot'], [124, 243, 'context']])
+      .toEqual([[0, 124, 'shot'], [124, 243, 'context_anchor']])
     act(() => result.current.undo())
     expect(result.current.data.tracks[0].segments).toHaveLength(1)
     act(() => result.current.redo())
