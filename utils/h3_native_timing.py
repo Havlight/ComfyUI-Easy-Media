@@ -70,7 +70,7 @@ class NativeTaskPlan:
     raw_start_frame: int
     raw_frames: int
     passthrough: bool = False
-    # Anchor continuity: the task whose keystone and capstone this task uses.
+    # Anchor continuity: the task whose keystone this task uses.
     anchor_segment_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:

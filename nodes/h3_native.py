@@ -309,7 +309,7 @@ class EasyH3NativePrepare(io.ComfyNode):
         high_anchor = low_anchor = None
         anchor_ids: dict[str, str] = {}
         if plan.anchor_segment_id:
-            from ..modules.motion_context.anchor import anchor_source_latents
+            from ..modules.motion_context.anchor import anchor_keystone_latent
             from ..utils.h3_anchor import anchor_drawn_from
 
             directory = _project_directory(project_name)
@@ -325,7 +325,7 @@ class EasyH3NativePrepare(io.ComfyNode):
                     meta = validate_native_latent(saved)
                     if anchor_stage_compatible(meta["stage"], stage) and tuple(saved["samples"].unbind()[0].shape[-2:]) == size:
                         anchor_ids[label] = meta["artifact_id"]
-                        return {"samples": anchor_source_latents(saved, anchor_drawn_from(meta))}
+                        return {"samples": anchor_keystone_latent(saved, anchor_drawn_from(meta))}
                 raise NativePlanError("ANCHOR_SOURCE", "The anchor task has no version of this stage at this size; "
                                       "run it in this sampling mode first.", plan.segment_id)
 
@@ -407,31 +407,28 @@ class EasyH3NativeDriftModel(io.ComfyNode):
 
 class EasyH3NativeAnchor(io.ComfyNode):
     """Anchor continuity for one sampling pass: hold the start of the previous task's tail
-    with Context Noise, lock the anchor's keystone into the first latent, tack its capstone
-    onto the back from the Late Lock step, and put the held latents back after sampling."""
+    with Context Noise, lock the anchor's keystone into the first latent, favor it over the
+    other held latents (Keystone Attention), and put the held latents back after sampling."""
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        from ..utils.h3_anchor import (ANCHOR_LATE_CHOICES, ANCHOR_PLACEMENTS, DEFAULT_ANCHOR_LATE,
-                                       DEFAULT_ANCHOR_NOISE, DEFAULT_ANCHOR_PLACEMENT)
+        from ..utils.h3_anchor import DEFAULT_ANCHOR_ATTENTION, DEFAULT_ANCHOR_NOISE
 
         return io.Schema(node_id="easy h3NativeAnchor", display_name="H3 Native Anchor Stage", category="EasyUse/H3/dev",
                          is_dev_only=True,
                          inputs=[io.Model.Input("model"), io.Latent.Input("latent"), io.Latent.Input("context_latent"),
-                                 io.Sigmas.Input("sigmas"), io.Latent.Input("anchor", optional=True),
-                                 io.Combo.Input("placement", options=list(ANCHOR_PLACEMENTS), default=DEFAULT_ANCHOR_PLACEMENT),
-                                 io.Float.Input("late", default=DEFAULT_ANCHOR_LATE, min=min(ANCHOR_LATE_CHOICES),
-                                                max=max(ANCHOR_LATE_CHOICES), step=0.25),
+                                 io.Latent.Input("anchor", optional=True),
                                  io.Float.Input("noise", default=DEFAULT_ANCHOR_NOISE, min=0.0, max=1.0, step=0.05),
+                                 io.Boolean.Input("attention", default=DEFAULT_ANCHOR_ATTENTION),
                                  io.Boolean.Input("freeze_audio", default=False)],
                          outputs=[io.Model.Output("model"), io.Latent.Output("latent")])
 
     @classmethod
-    def execute(cls, model: Any, latent: dict[str, Any], context_latent: dict[str, Any], sigmas: torch.Tensor,
-                anchor: dict[str, Any] | None = None, placement: str = "keystone_front_capstone_back",
-                late: float = 0.5, noise: float = 0.8, freeze_audio: bool = False) -> io.NodeOutput:
+    def execute(cls, model: Any, latent: dict[str, Any], context_latent: dict[str, Any],
+                anchor: dict[str, Any] | None = None, noise: float = 1.0, attention: bool = True,
+                freeze_audio: bool = False) -> io.NodeOutput:
         from ..modules.motion_context.anchor import anchor_hold_latent, graft_keystone, install_anchor_model
-        from ..utils.h3_anchor import ANCHOR_PLACEMENTS, anchor_held_frames, late_start_step
+        from ..utils.h3_anchor import anchor_held_frames
         from ..utils.h3_native_timing import CONTEXT_FRAMES
 
         parent = context_latent.get("h3_native_source") or {}
@@ -440,13 +437,9 @@ class EasyH3NativeAnchor(io.ComfyNode):
                                                 noise=float(noise), freeze_audio=bool(freeze_audio))
         if anchor is None:
             # A task that restarts the anchor holds the previous tail like Geiru Context and Context Noise alone.
-            return io.NodeOutput(install_anchor_model(model, None, 0, originals), held)
-        front, back = ANCHOR_PLACEMENTS[placement]
-        samples = anchor["samples"]
-        grafted, replaced = graft_keystone(held, samples, front)
-        back_latent = None if back is None else samples[:, :, (0 if back == "keystone" else 1):][:, :, :1]
-        start = late_start_step(late, max(0, int(sigmas.numel()) - 1))
-        return io.NodeOutput(install_anchor_model(model, back_latent, start, {**originals, **replaced}), grafted)
+            return io.NodeOutput(install_anchor_model(model, originals), held)
+        grafted, replaced = graft_keystone(held, anchor["samples"])
+        return io.NodeOutput(install_anchor_model(model, {**originals, **replaced}, attention=bool(attention)), grafted)
 
 
 class EasyH3NativeLockedVideoInfo(io.ComfyNode):

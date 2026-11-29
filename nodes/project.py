@@ -1656,10 +1656,8 @@ class EasyMultiTrackProject(io.ComfyNode):
                         model=task_model,
                         latent=initial_latent,
                         context_latent=first_pass_context_latent,
-                        sigmas=first_pass_sigmas,
-                        placement=anchor.placement,
-                        late=anchor.late,
                         noise=anchor.noise,
+                        attention=anchor.attention,
                         freeze_audio=False,
                         **({"anchor": prepared_native.out(5 if has_second_pass else 4)} if anchored else {}),
                     )
@@ -1898,19 +1896,17 @@ class EasyMultiTrackProject(io.ComfyNode):
                 second_pass_sampling_model = task_second_model
                 if uses_context and previous_hires_context_latent is not None and anchor is not None:
                     report_segment_step(0.59)
-                    # Anchor tasks hold the hi-res tail and anchor the refine from its first step:
-                    # the first pass already settled the pose. Context Noise is a first-pass setting:
-                    # the refine starts at low noise and the author's tests had no second pass.
+                    # Anchor tasks hold the hi-res tail and lock the hi-res keystone for the refine,
+                    # with Keystone Attention as in the first pass. Context Noise is a first-pass
+                    # setting: the refine starts at low noise and the author's tests had no second pass.
                     second_anchor = graph.node(
                         "easy h3NativeAnchor",
                         id=f"second_pass_anchor_{task_index}",
                         model=task_second_model,
                         latent=upscaled_latent,
                         context_latent=previous_hires_context_latent,
-                        sigmas=segment_second_pass_sigmas,
-                        placement=anchor.placement,
-                        late=0.0,
                         noise=0.0,
+                        attention=anchor.attention,
                         freeze_audio=True,
                         **({"anchor": prepared_native.out(4)} if anchored else {}),
                     )

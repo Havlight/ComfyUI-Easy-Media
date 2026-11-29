@@ -132,7 +132,7 @@ def anchor_sources(directory: Path, plans: list[NativeTaskPlan], plan: NativeTas
                    layout: dict[str, tuple[str, tuple[int, int]]], recipe: dict[str, Any], upscale: bool,
                    planned: dict[str, tuple[dict[str, Any], tuple[int, int]]] | None,
                    source: dict[str, Any] | None) -> None:
-    """Check that the anchor task gives a keystone and capstone for each stage this run samples:
+    """Check that the anchor task gives a keystone for each stage this run samples:
     a saved or planned version of that stage, or a compatible one, at the same size."""
     number = next(i for i, item in enumerate(plans) if item.segment_id == plan.anchor_segment_id) + 1
     descriptors = (source or {}).get('record', {}).get('native', {})
