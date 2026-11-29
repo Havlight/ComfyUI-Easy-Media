@@ -231,7 +231,7 @@
     "taskMode": "Task mode",
     "taskModeTooltip": "Choose how this segment produces video. Passthrough skips sampling, uses the source video when available, and otherwise outputs black video.",
     "continuityMode": "Continuity mode",
-    "continuityModeTooltip": "Shot: starts a new shot.\nContext: continues the previous segment.\nDrift Control: continues it and can replace the subject's look.\nAnchor: continues it and keeps long takes from drifting (not with SelfLift).\nDrift Control and Anchor have more settings behind the button beside this menu.",
+    "continuityModeTooltip": "Shot: starts a new shot.\nContext: continues the previous segment.\nDrift Control: continues it and can replace the subject's look.\nAnchor: continues it and keeps long takes from drifting.\nDrift Control and Anchor have more settings behind the button beside this menu.",
     "driftTaperSteps": "Seam taper steps",
     "driftTaperStepsNone": "Taper: none",
     "driftTaperStepsDefault": "Taper {steps} (default)",
