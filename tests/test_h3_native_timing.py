@@ -95,6 +95,13 @@ def test_native_markers_expand_legal_stable_tasks():
             'task_markers': [{'id': 'cut', 'frame': 124}]}
     plans = timing.compile_native_plan(info)
     assert [(p.segment_id, p.raw_frames) for p in plans] == [('a', 124), ('a:marker:cut', 158)]
+    # A Shot's later part continues it with Anchor, anchored to the first part; a continuation keeps its mode.
+    assert [(p.continuity_mode, p.anchor_segment_id) for p in plans] == [('shot', None), ('context_anchor', 'a')]
+    drift = {'h3_native': {'version': 2}, 'frame_rate': 24, 'task_markers': [{'id': 'cut', 'frame': 243}],
+             'tracks': [{'type': 'task', 'segments': [
+                 {'id': 'a', 'start_frame': 0, 'end_frame': 124, 'content': {}},
+                 {'id': 'b', 'start_frame': 124, 'end_frame': 362, 'content': {'continuity_mode': 'context_drift'}}]}]}
+    assert [p.continuity_mode for p in timing.compile_native_plan(drift)] == ['shot', 'context_drift', 'context_drift']
     info['task_markers'][0]['frame'] = 120
     with pytest.raises(ValueError, match='MARKER_GRID'):
         timing.compile_native_plan(info)

@@ -149,7 +149,8 @@ def native_task_segments(info: dict[str, Any]) -> list[dict[str, Any]]:
             # Only a task's first part restarts the anchor; its later parts use that part.
             content = {key: value for key, value in current.get("content", {}).items() if key != "anchor_restart"}
             current = {**current, "id": f"{task['id']}:marker:{marker.get('id', frame)}", "start_frame": cut,
-                       "content": {**content, "continuity_mode": content.get("continuity_mode", "context") if continuation else "context"}}
+                       # A Shot's later parts continue it with Anchor, as a split in the editor does.
+                       "content": {**content, "continuity_mode": content.get("continuity_mode") if continuation else ANCHOR_MODE}}
         result.append(current)
     return result
 
