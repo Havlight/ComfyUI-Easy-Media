@@ -7,18 +7,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   ANCHOR_CONTINUITY_MODE,
-  ANCHOR_LATE_OPTIONS,
   ANCHOR_NOISE_OPTIONS,
-  ANCHOR_PLACEMENTS,
-  anchorHasBack,
-  anchorLatePatch,
+  anchorAttentionPatch,
   anchorNoisePatch,
-  anchorPlacementPatch,
   anchorRestartPatch,
   clearAnchorPatch,
-  getAnchorLate,
+  getAnchorAttention,
   getAnchorNoise,
-  getAnchorPlacement,
   getAnchorRestart,
   isAnchorCustomized,
 } from '@/lib/h3-anchor'
@@ -52,11 +47,6 @@ interface ContinuitySettingsProps {
   customized?: boolean
 }
 
-/** Anchor late lock shares as message keys: 0.25 -> anchorLate25. */
-function anchorLateKey(late: number) {
-  return `multitrack.anchorLate${Math.round(late * 100)}`
-}
-
 /** Context Noise strengths as message keys: 0.8 -> anchorNoise80. */
 function anchorNoiseKey(noise: number) {
   return `multitrack.anchorNoise${Math.round(noise * 100)}`
@@ -69,6 +59,21 @@ function Setting({ label, help, children }: Readonly<{ label: string; help: stri
     <div className="space-y-1">
       <div className="text-[11px] font-medium text-foreground">{label}</div>
       {children(helpId)}
+      <p id={helpId} className="text-[10px] leading-snug text-muted-foreground">{help}</p>
+    </div>
+  )
+}
+
+/** A labelled checkbox with its help text. */
+function CheckSetting({ label, help, checked, onChange }: Readonly<{ label: string; help: string; checked: boolean; onChange: (checked: boolean) => void }>) {
+  const id = useId()
+  const helpId = useId()
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-2">
+        <Checkbox id={id} aria-describedby={helpId} checked={checked} onCheckedChange={(value) => onChange(value === true)} />
+        <label htmlFor={id} className="text-[11px] font-medium text-foreground">{label}</label>
+      </div>
       <p id={helpId} className="text-[10px] leading-snug text-muted-foreground">{help}</p>
     </div>
   )
@@ -135,47 +140,9 @@ function DriftSettings({ content, onChange }: Readonly<Omit<ContinuitySettingsPr
 
 function AnchorSettings({ content, onChange, onTaskChange }: Readonly<Omit<ContinuitySettingsProps, 'continuityMode'>>) {
   const t = useT()
-  const restartId = useId()
-  const restartHelpId = useId()
-  const placement = getAnchorPlacement(content)
+  const restart = getAnchorRestart(content)
   return (
     <>
-      <Setting label={t('multitrack.anchorPlacement')} help={t('multitrack.anchorPlacementTooltip')}>
-        {(helpId) => <Select value={placement} onValueChange={(value) => {
-          const patch = anchorPlacementPatch(value)
-          if (patch) onChange(patch)
-        }}>
-          <SelectTrigger aria-label={t('multitrack.anchorPlacement')} aria-describedby={helpId} className="h-8 w-full bg-card text-[11px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {ANCHOR_PLACEMENTS.map((option) => (
-              <SelectItem key={option} value={option}>
-                <span className="text-[11px]">{t(`multitrack.anchorPlacement_${option}`)}</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>}
-      </Setting>
-      {anchorHasBack(placement) && (
-        <Setting label={t('multitrack.anchorLate')} help={t('multitrack.anchorLateTooltip')}>
-          {(helpId) => <Select value={String(getAnchorLate(content))} onValueChange={(value) => {
-            const patch = anchorLatePatch(Number(value))
-            if (patch) onChange(patch)
-          }}>
-            <SelectTrigger aria-label={t('multitrack.anchorLate')} aria-describedby={helpId} className="h-8 w-full bg-card text-[11px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ANCHOR_LATE_OPTIONS.map((option) => (
-                <SelectItem key={option} value={String(option)}>
-                  <span className="text-[11px]">{t(anchorLateKey(option))}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>}
-        </Setting>
-      )}
       <Setting label={t('multitrack.anchorNoise')} help={t('multitrack.anchorNoiseTooltip')}>
         {(helpId) => <Select value={String(getAnchorNoise(content))} onValueChange={(value) => {
           const patch = anchorNoisePatch(Number(value))
@@ -193,14 +160,13 @@ function AnchorSettings({ content, onChange, onTaskChange }: Readonly<Omit<Conti
           </SelectContent>
         </Select>}
       </Setting>
-      <div className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Checkbox id={restartId} aria-describedby={restartHelpId} checked={getAnchorRestart(content)}
-            onCheckedChange={(checked) => (onTaskChange ?? onChange)(anchorRestartPatch(checked === true))} />
-          <label htmlFor={restartId} className="text-[11px] font-medium text-foreground">{t('multitrack.anchorRestart')}</label>
-        </div>
-        <p id={restartHelpId} className="text-[10px] leading-snug text-muted-foreground">{t('multitrack.anchorRestartTooltip')}</p>
-      </div>
+      {/* A task that restarts the anchor has no keystone for the attention to favor. */}
+      {!restart && (
+        <CheckSetting label={t('multitrack.anchorAttention')} help={t('multitrack.anchorAttentionTooltip')}
+          checked={getAnchorAttention(content)} onChange={(checked) => onChange(anchorAttentionPatch(checked))} />
+      )}
+      <CheckSetting label={t('multitrack.anchorRestart')} help={t('multitrack.anchorRestartTooltip')}
+        checked={restart} onChange={(checked) => (onTaskChange ?? onChange)(anchorRestartPatch(checked))} />
     </>
   )
 }

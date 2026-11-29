@@ -382,7 +382,7 @@ describe('TaskSegmentEditor', () => {
     expect(onContentChange.mock.lastCall?.[0]).toStrictEqual(clearDriftTaperPatch())
   })
 
-  it('stores Anchor settings that differ from the defaults and hides the late lock without a back frame', () => {
+  it('stores Anchor settings that differ from the defaults and hides Keystone Attention on a task that restarts the anchor', () => {
     const onContentChange = vi.fn()
     const first = taskSegment()
     const anchor = (content: Partial<MultiTrackSegment['content']> = {}) => driftTask({ continuity_mode: 'context_anchor', ...content })
@@ -391,31 +391,31 @@ describe('TaskSegmentEditor', () => {
     )
 
     openSettings('Anchor settings')
-    expect(screen.getByRole('combobox', { name: 'Anchor frames' }).textContent).toContain('Keystone front + capstone back (default)')
-    fireEvent.click(screen.getByRole('combobox', { name: 'Back frame comes in' }))
-    expect(optionTexts()).toEqual([
-      'From the first step', 'After a quarter of the steps', 'After half the steps (default)', 'After three quarters of the steps',
-    ])
-    fireEvent.click(screen.getByRole('option', { name: 'From the first step' }))
-    expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_late: 0 })
-    chooseOption('Anchor frames', 'Keystone front only')
-    expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_placement: 'keystone_front' })
-    expect(screen.getByRole('combobox', { name: 'Context noise' }).textContent).toContain('0.8 (default)')
+    expect(screen.getByRole('combobox', { name: 'Context noise' }).textContent).toContain('1 (default)')
     fireEvent.click(screen.getByRole('combobox', { name: 'Context noise' }))
-    expect(optionTexts()).toEqual(['Off', '0.6', '0.8 (default)', '1'])
+    expect(optionTexts()).toEqual(['Off', '0.6', '0.8', '1 (default)'])
     fireEvent.click(screen.getByRole('option', { name: 'Off' }))
     expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_noise: 0 })
+    const attention = screen.getByRole('checkbox', { name: 'Keystone attention' })
+    expect(attention.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(attention)
+    expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_attention: false })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Start a new anchor here' }))
     expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_restart: true })
 
-    const custom = anchor({ anchor_placement: 'keystone_front', anchor_restart: true })
+    const off = anchor({ anchor_attention: false })
+    rerender(
+      <TaskSegmentEditor segment={off} trackSegments={[first, off]} format="MiniMax" onContentChange={onContentChange} />,
+    )
+    expect(screen.getByTestId('continuity-settings-customized')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Keystone attention' }))
+    expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_attention: undefined })
+    const custom = anchor({ anchor_restart: true })
     rerender(
       <TaskSegmentEditor segment={custom} trackSegments={[first, custom]} format="MiniMax" onContentChange={onContentChange} />,
     )
-    expect(screen.queryByRole('combobox', { name: 'Back frame comes in' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Keystone attention' })).toBeNull()
     expect(screen.getByTestId('continuity-settings-customized')).toBeTruthy()
-    chooseOption('Anchor frames', 'Keystone front + capstone back (default)')
-    expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_placement: undefined })
     fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }))
     expect(onContentChange.mock.lastCall?.[0]).toStrictEqual(clearAnchorPatch())
   })
@@ -425,7 +425,7 @@ describe('TaskSegmentEditor', () => {
     const onTrackSegmentsContentChange = vi.fn()
     const first = taskSegment()
     const anchor = driftTask({ continuity_mode: 'context_anchor' })
-    const other = { ...driftTask({ continuity_mode: 'context_anchor', anchor_late: 0.25 }), id: 'third' }
+    const other = { ...driftTask({ continuity_mode: 'context_anchor', anchor_noise: 0.6 }), id: 'third' }
     render(
       <TaskSegmentEditor segment={anchor} trackSegments={[first, anchor, other]} selectedSegments={[anchor, other]}
         format="MiniMax" onContentChange={onContentChange} onTrackSegmentsContentChange={onTrackSegmentsContentChange} />,

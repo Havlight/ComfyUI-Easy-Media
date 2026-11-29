@@ -137,9 +137,9 @@ describe('H3 plan files', () => {
   it('exports Anchor settings that differ from the defaults and imports them back', () => {
     const current = project()
     current.tracks[0].segments[1].content = {
-      ...current.tracks[0].segments[1].content, continuity_mode: 'context_anchor', anchor_placement: 'keystone_front', anchor_restart: true,
+      ...current.tracks[0].segments[1].content, continuity_mode: 'context_anchor', anchor_attention: false, anchor_restart: true,
     }
-    // A task that restarts the anchor exports by name; its placement does nothing.
+    // A task that restarts the anchor exports by name; Keystone Attention does nothing on it.
     const plan = exportH3Plan(current)
     expect(plan.tasks[1]).toMatchObject({ continuity: 'context_anchor', anchor: 'restart' })
     expect(plan.tasks[1]).not.toHaveProperty('seam')
@@ -147,27 +147,29 @@ describe('H3 plan files', () => {
     current.tracks[0].segments[1].content = { ...current.tracks[0].segments[1].content, anchor_noise: 0 }
     expect(exportH3Plan(current).tasks[1].anchor).toStrictEqual({ restart: true, noise: 0 })
     current.tracks[0].segments[1].content = { ...current.tracks[0].segments[1].content, anchor_restart: undefined }
-    expect(exportH3Plan(current).tasks[1].anchor).toStrictEqual({ placement: 'keystone_front', noise: 0 })
+    expect(exportH3Plan(current).tasks[1].anchor).toStrictEqual({ noise: 0, attention: false })
 
-    plan.tasks[0] = { ...plan.tasks[0], anchor: { late: 0.25 } }
-    plan.tasks[1] = { ...plan.tasks[1], anchor: { late: 0.75 } }
-    plan.tasks.push({ seconds: 5, continuity: 'context_anchor', prompt: 'Run on', anchor: { restart: true, noise: 1 } })
+    plan.tasks[0] = { ...plan.tasks[0], anchor: { noise: 0.6 } }
+    plan.tasks[1] = { ...plan.tasks[1], anchor: { attention: false } }
+    plan.tasks.push({ seconds: 5, continuity: 'context_anchor', prompt: 'Run on', anchor: { restart: true, noise: 0.8 } })
     const result = importPlan(current, plan)
     expect(codes(result)).toEqual(['warning:1:anchor_ignored', 'warning:-:past_locked_audio', 'warning:3:timing_adjusted'])
     const [, t2, t3] = result.data!.tracks[0].segments
     // A plan's anchor sets every setting: what it leaves out goes back to the default.
-    const settings = (content: typeof t2.content) => [content.anchor_placement, content.anchor_late, content.anchor_noise, content.anchor_restart]
-    expect(settings(t2.content)).toEqual([undefined, 0.75, undefined, undefined])
-    expect(settings(t3.content)).toEqual([undefined, undefined, 1, true])
+    const settings = (content: typeof t2.content) => [content.anchor_noise, content.anchor_attention, content.anchor_restart]
+    expect(settings(t2.content)).toEqual([undefined, false, undefined])
+    expect(settings(t3.content)).toEqual([0.8, undefined, true])
 
     plan.tasks[1] = { ...plan.tasks[1], anchor: 'default' }
-    expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, undefined, undefined])
+    expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, undefined])
     plan.tasks[1] = { ...plan.tasks[1], anchor: 'restart' }
-    expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, undefined, true])
+    expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, true])
     plan.tasks[1] = { ...plan.tasks[1], anchor: { restart: true } }
-    expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, undefined, true])
+    expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, true])
 
-    for (const anchor of [{ late: 0.3 }, { noise: 0.5 }, { restart: true, late: 0.25 }, { restart: false }, 'strong']) {
+    // An anchor takes only noise, attention and restart.
+    for (const anchor of [{ late: 0.25 }, { placement: 'keystone_front' }, { noise: 0.5 }, { attention: 'on' },
+      { restart: true, attention: false }, { restart: false }, 'strong']) {
       plan.tasks[1] = { ...plan.tasks[1], anchor: anchor as H3PlanTask['anchor'] }
       expect(codes(importPlan(current, plan))).toContain('error:2:invalid_anchor')
     }
