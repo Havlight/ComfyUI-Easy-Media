@@ -31,10 +31,10 @@ describe('shared H3 native timing contract', () => {
     ])
   })
   it('restarts the anchor only on the first part of a split Anchor task', () => {
-    const anchor = { ...segment('a', 243, 481, true), content: { media_type: 'none' as const, continuity_mode: 'context_anchor' as const, anchor_restart: true, anchor_late: 0.25 } }
+    const anchor = { ...segment('a', 243, 481, true), content: { media_type: 'none' as const, continuity_mode: 'context_anchor' as const, anchor_restart: true, anchor_noise: 0.6 } }
     const parts = splitH3NativeTask(anchor, 360, 'b')
-    expect(parts.map((part) => [part.content.continuity_mode, part.content.anchor_restart, part.content.anchor_late])).toEqual([
-      ['context_anchor', true, 0.25], ['context_anchor', undefined, 0.25],
+    expect(parts.map((part) => [part.content.continuity_mode, part.content.anchor_restart, part.content.anchor_noise])).toEqual([
+      ['context_anchor', true, 0.6], ['context_anchor', undefined, 0.6],
     ])
   })
   it('promotes a remaining first continuation to Shot without changing source media', () => {

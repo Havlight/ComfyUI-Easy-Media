@@ -15,9 +15,10 @@ import comfy.utils  # noqa: E402
 from comfy.nested_tensor import NestedTensor  # noqa: E402
 from modules.motion_context import anchor as anchor_core  # noqa: E402
 from modules.motion_context import core  # noqa: E402
+from modules.motion_context import keystone_attention  # noqa: E402
 from utils.h3_anchor import (  # noqa: E402
     ANCHOR_METHOD, DEFAULT_ANCHOR_SETTINGS, anchor_drawn_from, anchor_held_frames, anchor_settings, anchor_signature,
-    context_noise_ramp, late_start_step,
+    context_noise_ramp,
 )
 from utils.h3_lora_preflight import task_dependencies  # noqa: E402
 from utils.h3_native_status import task_content_signature  # noqa: E402
@@ -31,32 +32,32 @@ def anchor_content(**extra):
     return {"task_mode": "default", "continuity_mode": "context_anchor", **extra}
 
 
-def test_settings_default_to_the_geiru_authors_best_setup():
+def test_settings_default_to_the_geiru_suites_default_setup():
     assert anchor_settings(anchor_content()) == DEFAULT_ANCHOR_SETTINGS
-    assert DEFAULT_ANCHOR_SETTINGS == ("keystone_front_capstone_back", 0.5, 0.8, False)
+    # Context Noise at 1 and Keystone Attention on, as in the suite's default workflow for continuations.
+    assert DEFAULT_ANCHOR_SETTINGS == (1.0, True, False)
     assert anchor_settings(anchor_content(anchor_noise=0)).noise == 0.0
+    assert anchor_settings(anchor_content(anchor_attention=False)).attention is False
     assert anchor_settings({"continuity_mode": "context_drift"}) is None
     assert anchor_settings(anchor_content(task_mode="passthrough")) is None
-    for field, value in (("anchor_placement", "middle"), ("anchor_late", 0.3), ("anchor_late", True), ("anchor_restart", "yes"),
+    for field, value in (("anchor_attention", "yes"), ("anchor_attention", 1), ("anchor_restart", "yes"),
                          ("anchor_noise", 0.5), ("anchor_noise", True), ("anchor_noise", "0.8")):
         with pytest.raises(NativePlanError, match="ANCHOR_VALUE"):
             anchor_settings(anchor_content(**{field: value}))
-    # Late Lock's swap_step: 4 of 8 steps at one half, 5 of our 10-step first pass.
-    assert late_start_step(0.5, 8) == 4 and late_start_step(0.5, 10) == 5 and late_start_step(0.0, 10) == 0
 
 
 def test_every_anchor_task_carries_its_settings_and_method_in_the_saved_result_signature():
     plain = task_content_signature(anchor_content())
-    # Results saved by the earlier method have no method version, so they are stale.
-    assert ANCHOR_METHOD == 2 and plain["anchor"] == [2, "keystone_front_capstone_back", 0.5, 0.8, False]
-    assert task_content_signature(anchor_content(anchor_late=0.5)) == plain
-    assert task_content_signature(anchor_content(anchor_placement="keystone_front"))["anchor"] == [2, "keystone_front", 0.5, 0.8, False]
-    assert task_content_signature(anchor_content(anchor_noise=0))["anchor"][3] == 0.0
+    # Results saved by an earlier method carry its version, so they are stale.
+    assert ANCHOR_METHOD == 3 and plain["anchor"] == [3, 1.0, True, False]
+    assert task_content_signature(anchor_content(anchor_attention=True)) == plain
+    assert task_content_signature(anchor_content(anchor_attention=False))["anchor"] == [3, 1.0, False, False]
+    assert task_content_signature(anchor_content(anchor_noise=0))["anchor"][1] == 0.0
     assert anchor_signature({"continuity_mode": "context"}) is None
     assert "anchor" not in task_content_signature({"task_mode": "default", "continuity_mode": "context_drift"})
-    # Without a back latent the late lock times nothing.
-    assert (anchor_signature(anchor_content(anchor_placement="keystone_front", anchor_late=0.0))
-            == anchor_signature(anchor_content(anchor_placement="keystone_front")))
+    # A task that restarts the anchor has no keystone for the attention to favor.
+    assert (anchor_signature(anchor_content(anchor_restart=True, anchor_attention=False))
+            == anchor_signature(anchor_content(anchor_restart=True)))
 
 
 def _timeline(*tasks, markers=()):
@@ -116,9 +117,15 @@ def test_hold_keeps_the_first_22_overlap_frames_and_lets_the_task_draw_the_last_
     assert held_steps == 7 and originals == {}
     assert video[0, 0, :7, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 7] and torch.all(video[:, :, 7:] == 0)
     assert torch.all(video_mask[:, :, :7] == 0) and torch.all(video_mask[:, :, 7:] == 1)
-    # The audio under the 22 held frames (22 * 5 / 3 ticks, rounded) is held too.
-    assert torch.all(audio_mask[..., :37] == 0) and torch.all(audio_mask[..., 37:] == 1)
-    assert torch.all(audio[..., :37] == 3) and torch.all(audio[..., 37:] == 0)
+    # The audio is held for the whole overlap (39 * 5 / 3 = 65 ticks), so the redrawn frames fit the
+    # previous task's sound. Its last 12 ticks are let go gradually, after the held frames end (tick 37).
+    assert torch.all(audio[..., :65] == 3) and torch.all(audio[..., 65:] == 0)
+    assert torch.all(audio_mask[..., :53] == 0) and torch.all(audio_mask[..., 65:] == 1)
+    assert ([round(float(value), 4) for value in audio_mask[0, 0, 0, 53:65]]
+            == [round((index + 1) / 13, 4) for index in range(12)])
+    # Holding the whole overlap leaves no room after the held frames, so the sound switches at once.
+    _, whole = _streams(anchor_core.anchor_hold_latent(target, _numbered_context(), 39, 39)[0], "noise_mask")
+    assert torch.all(whole[..., :65] == 0) and torch.all(whole[..., 65:] == 1)
     _, frozen = _streams(anchor_core.anchor_hold_latent(target, _numbered_context(), 39, 22, freeze_audio=True)[0], "noise_mask")
     assert torch.all(frozen == 0)
     with pytest.raises(ValueError, match="do not end on a latent"):
@@ -150,50 +157,28 @@ def test_context_noise_ramps_the_held_latents_after_the_first_down_to_the_join()
     assert _streams(held)[0][0, 0, :7, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 7]
 
 
-def test_keystone_and_capstone_come_from_the_anchors_single_frame_latents():
+def test_the_keystone_is_the_first_single_frame_latent_the_anchor_drew():
     source = _av(37)
     source["samples"].unbind()[0][:, :, :, 0, 0] = torch.arange(37, dtype=torch.float32)
-    picked = anchor_core.anchor_source_latents(source, 0)
-    assert picked[0, 0, :, 0, 0].tolist() == [0, 35]
+    assert anchor_core.anchor_keystone_latent(source, 0)[0, 0, :, 0, 0].tolist() == [0]
     # A task that restarted mid-chain gives the first single frame it drew after its 22 held frames: frame 34, latent 10.
-    assert anchor_core.anchor_source_latents(source, 22)[0, 0, :, 0, 0].tolist() == [10, 35]
+    assert anchor_core.anchor_keystone_latent(source, 22)[0, 0, :, 0, 0].tolist() == [10]
     # After 39 held frames it is frame 51, latent 15.
-    assert anchor_core.anchor_source_latents(source, 39)[0, 0, :, 0, 0].tolist() == [15, 35]
+    assert anchor_core.anchor_keystone_latent(source, 39)[0, 0, :, 0, 0].tolist() == [15]
 
 
 def test_keystone_replaces_the_held_first_latent_and_keeps_it_for_the_restore():
     held, _, _ = anchor_core.anchor_hold_latent(_av(22), _av(12, 3.0), 39, 22)
-    anchor = torch.stack([torch.full((1, 24, 2, 2), 7.0), torch.full((1, 24, 2, 2), 9.0)], dim=2)
-    grafted, originals = anchor_core.graft_keystone(held, anchor, "keystone")
+    keystone = torch.full((1, 24, 1, 2, 2), 7.0)
+    grafted, originals = anchor_core.graft_keystone(held, keystone)
     video = _streams(grafted)[0]
     assert torch.all(video[:, :, 0] == 7) and torch.all(video[:, :, 1:7] == 3)
     assert torch.all(_streams(grafted, "noise_mask")[0][:, :, :7] == 0)
     assert torch.all(originals[0] == 3)
-    assert torch.all(_streams(anchor_core.graft_keystone(held, anchor, "capstone")[0])[0][:, :, 0] == 9)
     with pytest.raises(ValueError, match="does not match"):
-        anchor_core.graft_keystone(held, anchor[..., :1], "keystone")
-
-
-def test_capstone_is_tacked_on_locked_from_the_late_lock_step_and_cut_off():
-    video, audio = torch.zeros(1, 24, 6, 2, 2), torch.zeros(1, 32, 2, 10)
-    x, shapes = comfy.utils.pack_latents([video, audio])
-    sigmas = torch.tensor([1.0, 0.8, 0.5, 0.2, 0.0])
-    seen = []
-
-    def apply_model(x_in, t, **c):
-        seen.append(([tuple(s) for s in c["latent_shapes"]], c["denoise_mask"].clone()))
-        return x_in + 1
-
-    wrapper = anchor_core._tack_wrapper(torch.full((1, 24, 1, 2, 2), 5.0), 2, None)
-    c = {"latent_shapes": shapes, "denoise_mask": torch.ones(1, 1, 6, 2, 2),
-         "transformer_options": {"sample_sigmas": sigmas}}
-    out = wrapper(apply_model, {"input": x, "timestep": torch.tensor([0.8]), "c": c})
-    assert seen[-1][0][0] == (1, 24, 6, 2, 2) and out.shape == x.shape  # step 1: not yet
-    out = wrapper(apply_model, {"input": x, "timestep": torch.tensor([0.5]), "c": c})
-    shapes_seen, mask = seen[-1]
-    assert shapes_seen[0] == (1, 24, 7, 2, 2)
-    assert torch.all(mask[:, :, 6] == 0) and torch.all(mask[:, :, :6] == 1)
-    assert out.shape == x.shape and torch.all(comfy.utils.unpack_latents(out, shapes)[0] == 1)
+        anchor_core.graft_keystone(held, keystone[..., :1])
+    with pytest.raises(ValueError, match="expected the keystone"):
+        anchor_core.graft_keystone(held, torch.zeros(1, 24, 2, 2, 2))
 
 
 def test_restore_puts_the_held_first_latent_back_into_the_output_and_the_denoised_steps():
@@ -232,12 +217,12 @@ def test_project_anchors_every_pass_with_the_matching_stage(monkeypatch, mode, o
                    and json.loads(node["inputs"]["plan_json"])["segment_id"] == "b")
     assert json.loads(graph[prepare]["inputs"]["plan_json"])["anchor_segment_id"] == "a"
     first = nodes[next(k for k in nodes if "first_pass" in k)]["inputs"]
-    assert first["anchor"][1] == (5 if mode == "dual" else 4) and first["late"] == 0.5 and first["freeze_audio"] is False
-    assert first["noise"] == 0.8
+    assert first["anchor"][1] == (5 if mode == "dual" else 4) and first["attention"] is True and first["freeze_audio"] is False
+    assert first["noise"] == 1.0
     if mode == "dual":
-        # The refine anchors from its first step and gets no Context Noise.
+        # The refine locks the hi-res keystone with Keystone Attention too and gets no Context Noise.
         second = nodes[next(k for k in nodes if "second_pass" in k)]["inputs"]
-        assert second["anchor"][1] == 4 and second["late"] == 0.0 and second["noise"] == 0.0 and second["freeze_audio"] is True
+        assert second["anchor"][1] == 4 and second["attention"] is True and second["noise"] == 0.0 and second["freeze_audio"] is True
     # The continuation saves the overlap it drew, for the composed video to play over its predecessor's end.
     lead_ins = [node for node in graph.values() if node["class_type"] == "easy h3NativeLeadIn"]
     saved = [node["inputs"] for node in graph.values()
@@ -256,11 +241,11 @@ def test_only_anchor_continuations_save_a_lead_in(monkeypatch):
 def test_project_holds_without_an_anchor_on_a_task_that_restarts_it(monkeypatch):
     module = _load_minimax_node(monkeypatch)
     inputs = native_inputs()
-    _task_content(inputs).update(continuity_mode="context_anchor", anchor_restart=True, anchor_placement="keystone_front")
+    _task_content(inputs).update(continuity_mode="context_anchor", anchor_restart=True, anchor_attention=False)
     node = next(iter(_anchor_nodes(module.EasyMultiTrackProject.execute(**inputs).expand).values()))
-    assert "anchor" not in node["inputs"] and node["inputs"]["noise"] == 0.8
-    # The placement means nothing on a task that is not anchored, so it does not mark it edited.
-    assert anchor_settings(_task_content(inputs)) == ("keystone_front_capstone_back", 0.5, 0.8, True)
+    assert "anchor" not in node["inputs"] and node["inputs"]["noise"] == 1.0
+    # Keystone Attention means nothing on a task that is not anchored, so it does not mark it edited.
+    assert anchor_settings(_task_content(inputs)) == (1.0, True, True)
 
 
 class _Model:
@@ -275,9 +260,6 @@ class _Model:
         copy.wrappers = list(self.wrappers)
         copy.wrapper_functions = {**self.wrapper_functions}
         return copy
-
-    def set_model_unet_function_wrapper(self, wrapper):
-        self.model_options["model_function_wrapper"] = wrapper
 
     def add_wrapper_with_key(self, kind, key, wrapper):
         self.wrappers.append((kind, key))
@@ -307,13 +289,13 @@ def _sliced(context, source_kind="native_sampler"):
 
 def test_anchor_stage_node_holds_grafts_and_patches_the_model(monkeypatch):
     _, runtime = _native_runtime(monkeypatch)
-    anchor = {"samples": torch.stack([torch.full((1, 24, 2, 2), 7.0), torch.full((1, 24, 2, 2), 9.0)], dim=2)}
-    sigmas = torch.linspace(1, 0, 11)
-    model, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_numbered_context()), sigmas,
-                                                       anchor=anchor).values
+    anchor = {"samples": torch.full((1, 24, 1, 2, 2), 7.0)}
+    attended = []
+    monkeypatch.setattr(keystone_attention, "install_keystone_attention", lambda model: attended.append(model) or model)
+    model, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_numbered_context()), anchor=anchor).values
     assert _streams(latent)[0][0, 0, :8, 0, 0].tolist() == [7, 2, 3, 4, 5, 6, 7, 0]
-    wrapper = model.model_options["model_function_wrapper"]
-    assert wrapper.easy_media_anchor_back and model.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)]
+    # Keystone Attention goes on the model of an anchored task, with the restore.
+    assert len(attended) == 1 and model.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)]
     # The restore puts back both the first latent the keystone replaced and the ones Context Noise changed.
     packed, shapes = comfy.utils.pack_latents(_streams(latent))
     sampled = model.wrapper_functions[anchor_core._RESTORE_KEY](lambda *args, **kwargs: torch.zeros_like(packed),
@@ -321,18 +303,20 @@ def test_anchor_stage_node_holds_grafts_and_patches_the_model(monkeypatch):
     assert comfy.utils.unpack_latents(sampled, shapes)[0][0, 0, :8, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 0, 0]
     # Of an imported or rebuilt predecessor, the whole overlap is held.
     for context in (_sliced(_numbered_context(), "imported_seed"), _numbered_context()):
-        _, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), context, sigmas, anchor=anchor, noise=0.0).values
+        _, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), context, anchor=anchor, noise=0.0).values
         mask = _streams(latent, "noise_mask")[0]
         assert torch.all(mask[:, :, :12] == 0) and torch.all(mask[:, :, 12:] == 1)
-    # Keystone front only: nothing tacked on.
-    model, _ = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_av(12, 3.0)), sigmas, anchor=anchor,
-                                                  placement="keystone_front").values
-    assert "model_function_wrapper" not in model.model_options
-    # A task that restarts the anchor holds with Context Noise and puts the noised latents back.
-    model, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_av(12, 3.0)), sigmas).values
+    # With Keystone Attention off the keystone is only locked.
+    attended.clear()
+    runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_av(12, 3.0)), anchor=anchor, attention=False)
+    assert attended == []
+    # A task that restarts the anchor holds with Context Noise and puts the noised latents back;
+    # it has no keystone, so no Keystone Attention.
+    model, latent = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_av(12, 3.0))).values
     assert model.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)] and torch.all(_streams(latent)[0][:, :, 0] == 3)
+    assert attended == []
     plain = _Model()
-    assert runtime.EasyH3NativeAnchor.execute(plain, _av(22), _sliced(_av(12, 3.0)), sigmas, noise=0.0).values[0] is plain
+    assert runtime.EasyH3NativeAnchor.execute(plain, _av(22), _sliced(_av(12, 3.0)), noise=0.0).values[0] is plain
 
 
 def test_prepare_records_the_hold_and_takes_a_restarted_anchors_keystone_after_it(monkeypatch, tmp_path):
@@ -367,6 +351,6 @@ def test_prepare_records_the_hold_and_takes_a_restarted_anchors_keystone_after_i
         runtime.EasyH3NativeArtifact.execute("test", index, info, high, raw_audio, audio=delivered)
     assert "anchor_held_frames" not in prepared[0][0]["high"]
     # The restarting task held 22 frames of its sampled predecessor, so the task anchored to it takes
-    # the first single frame it drew after them: frame 34, latent 10, and its last, latent 15.
+    # the first single frame it drew after them: frame 34, latent 10.
     assert prepared[1][0]["high"]["anchor_held_frames"] == 22
-    assert prepared[2][1]["samples"][0, 0, :, 0, 0].tolist() == [10, 15]
+    assert prepared[2][1]["samples"][0, 0, :, 0, 0].tolist() == [10]

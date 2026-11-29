@@ -148,8 +148,6 @@ def track_data_widget(node: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     return candidates[0]
 
 
-ANCHOR_PLACEMENTS = ("keystone_front_capstone_back", "keystone_front", "keystone_front_back", "capstone_front_back")
-ANCHOR_LATE_CHOICES = (0, 0.25, 0.5, 0.75)
 ANCHOR_NOISE_CHOICES = (0, 0.6, 0.8, 1)
 
 
@@ -243,21 +241,13 @@ def validate_track_data(
                 if not isinstance(content.get("drift_taper_low_only"), bool):
                     raise WorkflowError(f"{where}.content.drift_taper_low_only must be a boolean")
             # Keep these values in sync with utils/h3_anchor.py.
-            if track_type == "task" and "anchor_placement" in content:
-                placement = content.get("anchor_placement")
-                if not isinstance(placement, str) or placement not in ANCHOR_PLACEMENTS:
-                    raise WorkflowError(f"{where}.content.anchor_placement must be one of {', '.join(ANCHOR_PLACEMENTS)}")
-            if track_type == "task" and "anchor_late" in content:
-                late = content.get("anchor_late")
-                if isinstance(late, bool) or late not in ANCHOR_LATE_CHOICES:
-                    raise WorkflowError(f"{where}.content.anchor_late must be 0, 0.25, 0.5 or 0.75")
             if track_type == "task" and "anchor_noise" in content:
                 noise = content.get("anchor_noise")
                 if isinstance(noise, bool) or noise not in ANCHOR_NOISE_CHOICES:
                     raise WorkflowError(f"{where}.content.anchor_noise must be 0, 0.6, 0.8 or 1")
-            if track_type == "task" and "anchor_restart" in content:
-                if not isinstance(content.get("anchor_restart"), bool):
-                    raise WorkflowError(f"{where}.content.anchor_restart must be a boolean")
+            for field in ("anchor_attention", "anchor_restart"):
+                if track_type == "task" and field in content and not isinstance(content.get(field), bool):
+                    raise WorkflowError(f"{where}.content.{field} must be a boolean")
             if "shared_reference" in content:
                 if not isinstance(content.get("shared_reference"), bool):
                     raise WorkflowError(

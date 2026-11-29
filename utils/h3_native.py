@@ -124,7 +124,7 @@ FIRST_PASS_STAGES = frozenset({"single_final", "dual_low_prediction"})
 
 
 def anchor_stage_compatible(stage: str, expected: str) -> bool:
-    """Whether a saved stage can give the keystone and capstone of a stage this run samples."""
+    """Whether a saved stage can give the keystone of a stage this run samples."""
     return (stage == expected or stage == "imported_seed"
             or (stage in FINAL_STAGES and expected in FINAL_STAGES)
             or (stage in FIRST_PASS_STAGES and expected in FIRST_PASS_STAGES))

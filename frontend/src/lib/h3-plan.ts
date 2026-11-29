@@ -1,19 +1,13 @@
 import {
   ANCHOR_CONTINUITY_MODE,
-  ANCHOR_DEFAULT_LATE,
   ANCHOR_DEFAULT_NOISE,
-  ANCHOR_DEFAULT_PLACEMENT,
-  anchorLatePatch,
+  anchorAttentionPatch,
   anchorNoisePatch,
-  anchorPlacementPatch,
   anchorRestartPatch,
-  getAnchorLate,
+  getAnchorAttention,
   getAnchorNoise,
-  getAnchorPlacement,
   getAnchorRestart,
-  normalizeAnchorLate,
   normalizeAnchorNoise,
-  normalizeAnchorPlacement,
   type AnchorContent,
 } from '@/lib/h3-anchor'
 import {
@@ -59,7 +53,6 @@ import { taskMediaIdentity } from '@/lib/task-media-utils'
 import { uuid } from '@/lib/uuid'
 import type {
   MultiTrack,
-  MultiTrackAnchorPlacement,
   MultiTrackContinuityMode,
   MultiTrackRefImageSize,
   MultiTrackSegment,
@@ -125,14 +118,14 @@ export type H3PlanReference = string | H3PlanReferenceObject
 export type H3PlanSeam = 'soft' | 'clean' | { taper?: number; floor?: number; low_only?: boolean }
 
 /**
- * The Anchor settings. Agents pick "default" (keystone front + capstone back, the back frame
- * after half the first pass's steps, context noise 0.8) or "restart" (the task is the anchor of
- * the Anchor tasks after it); other settings export as an object. A restart is not anchored, so
- * only its context noise can go with it.
+ * The Anchor settings. Agents pick "default" (the anchor's keystone in the first latent with
+ * Keystone Attention, context noise 1) or "restart" (the task is the anchor of the Anchor tasks
+ * after it); other settings export as an object. A restart is not anchored, so only its context
+ * noise can go with it.
  */
 export type H3PlanAnchor = 'default' | 'restart'
-  | { placement?: MultiTrackAnchorPlacement; late?: number; noise?: number; restart?: never }
-  | { restart: true; noise?: number; placement?: never; late?: never }
+  | { noise?: number; attention?: boolean; restart?: never }
+  | { restart: true; noise?: number; attention?: never }
 
 export interface H3PlanTask {
   id?: string
@@ -375,13 +368,7 @@ function exportAnchor(content: AnchorContent): H3PlanAnchor | undefined {
   const noiseField = noise !== ANCHOR_DEFAULT_NOISE ? { noise } : {}
   // A task that restarts the anchor is not anchored: only its Context Noise applies.
   if (getAnchorRestart(content)) return 'noise' in noiseField ? { restart: true, ...noiseField } : 'restart'
-  const placement = getAnchorPlacement(content)
-  const late = getAnchorLate(content)
-  const anchor = {
-    ...(placement !== ANCHOR_DEFAULT_PLACEMENT ? { placement } : {}),
-    ...(late !== ANCHOR_DEFAULT_LATE ? { late } : {}),
-    ...noiseField,
-  }
+  const anchor = { ...noiseField, ...(getAnchorAttention(content) ? {} : { attention: false }) }
   return Object.keys(anchor).length ? anchor : undefined
 }
 
@@ -644,19 +631,14 @@ function parseAnchor(raw: unknown): AnchorContent | null {
   const value = raw === 'default' ? {} : raw === 'restart' ? { restart: true } : raw
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const object = value as Record<string, unknown>
-  if (Object.keys(object).some((key) => !['placement', 'late', 'noise', 'restart'].includes(key))) return null
+  if (Object.keys(object).some((key) => !['noise', 'attention', 'restart'].includes(key))) return null
   const restart = object.restart === true
   // A task that restarts the anchor is not anchored, so only Context Noise goes with it.
-  if ((object.restart !== undefined && !restart) || (restart && (object.placement !== undefined || object.late !== undefined))) {
-    return null
-  }
-  const placement = object.placement === undefined ? ANCHOR_DEFAULT_PLACEMENT : normalizeAnchorPlacement(object.placement)
-  const late = object.late === undefined ? ANCHOR_DEFAULT_LATE : normalizeAnchorLate(object.late)
+  if ((object.restart !== undefined && !restart) || (restart && object.attention !== undefined)) return null
+  if (object.attention !== undefined && typeof object.attention !== 'boolean') return null
   const noise = object.noise === undefined ? ANCHOR_DEFAULT_NOISE : normalizeAnchorNoise(object.noise)
-  if (placement === undefined || late === undefined || noise === undefined) return null
-  return {
-    ...anchorPlacementPatch(placement), ...anchorLatePatch(late), ...anchorNoisePatch(noise), ...anchorRestartPatch(restart),
-  }
+  if (noise === undefined) return null
+  return { ...anchorNoisePatch(noise), ...anchorAttentionPatch(object.attention !== false), ...anchorRestartPatch(restart) }
 }
 
 function seamPatch(seam: SeamSettings): DriftTaperContent {
