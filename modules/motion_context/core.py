@@ -59,6 +59,33 @@ def _official_nested_tensor(parts: tuple[torch.Tensor, ...]) -> Any:
     return comfy.nested_tensor.NestedTensor(parts)
 
 
+def drop_held_keyframes(conditioning: Any, frames: int) -> Any:
+    """Drop a continuation's own picture keyframes inside the overlap it takes from the
+    previous task (frames ``0`` to ``frames - 1``), such as a first frame at frame 0.
+
+    The overlap shows the previous task's end, so a keyframe there asks for a picture the
+    task does not draw and pulls the frames after it toward that picture. Keyframes after
+    the overlap (a last frame) and audio-only keyframes stay.
+    """
+    output = []
+    dropped = 0
+    for embedding, metadata in conditioning:
+        keyframes = metadata.get("minimax_keyframes")
+        if not keyframes:
+            output.append([embedding, metadata])
+            continue
+        kept = [keyframe for keyframe in keyframes
+                if "latent" not in keyframe or int(keyframe.get("resolved_frame_index", 0)) >= int(frames)]
+        dropped = max(dropped, len(keyframes) - len(kept))
+        updated = dict(metadata)
+        updated["minimax_keyframes"] = kept
+        output.append([embedding, updated])
+    if dropped:
+        LOGGER.warning("Continuation: dropped %d picture keyframe(s) inside the %d-frame overlap taken from the "
+                       "previous task (a first frame there would fight the carried-over picture)", dropped, int(frames))
+    return output
+
+
 def _noise_mask_streams(
     latent: dict[str, Any],
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:

@@ -265,6 +265,31 @@ def test_low_context_is_the_held_start_of_the_low_tail_with_the_low_keystone():
         anchor_core.anchor_low_context(context, 39, 22, torch.zeros(1, 24, 1, 4, 4))
 
 
+def test_continuations_drop_their_own_picture_keyframes_inside_the_overlap():
+    first, last = {"resolved_frame_index": 0, "latent": torch.zeros(1)}, {"resolved_frame_index": 200, "latent": torch.ones(1)}
+    sound = {"resolved_frame_index": 0, "audio_latent": torch.zeros(1)}
+    conditioning = [["text", {"minimax_keyframes": [first, last, sound], "minimax_frame_count": 201}], ["plain", {}]]
+    dropped = core.drop_held_keyframes(conditioning, 39)
+    # A first frame would fight the picture carried over from the previous task; the last frame and sound stay.
+    assert dropped[0][1]["minimax_keyframes"] == [last, sound] and dropped[0][1]["minimax_frame_count"] == 201
+    assert dropped[1] == ["plain", {}] and conditioning[0][1]["minimax_keyframes"] == [first, last, sound]
+    assert core.drop_held_keyframes(conditioning, 0)[0][1]["minimax_keyframes"] == [first, last, sound]
+
+
+@pytest.mark.parametrize("mode,options,passes", [
+    ("single", {}, 1), ("dual", {"upscale_by": [1.25], "upscale_model": ["learned.safetensors"]}, 2),
+])
+@pytest.mark.parametrize("continuity,dropped", [("context_anchor", True), ("context_drift", True), ("context", False)])
+def test_anchor_and_drift_continuations_drop_held_keyframes(monkeypatch, mode, options, passes, continuity, dropped):
+    module = _load_minimax_node(monkeypatch)
+    inputs = native_inputs(mode, **options)
+    _task_content(inputs)["continuity_mode"] = continuity
+    graph = module.EasyMultiTrackProject.execute(**inputs).expand
+    nodes = [key for key, node in graph.items() if node["class_type"] == "easy h3NativeHeldKeyframes"]
+    # Plain context drops them in its own node; only the continuation gets it, once per conditioning.
+    assert len(nodes) == (passes if dropped else 0)
+
+
 def test_only_anchor_continuations_save_a_lead_in(monkeypatch):
     module = _load_minimax_node(monkeypatch)
     graph = module.EasyMultiTrackProject.execute(**native_inputs()).expand
