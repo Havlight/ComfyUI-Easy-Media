@@ -175,10 +175,6 @@ def preflight_native_sources(directory: Path, manifest: dict[str, Any], plans: l
     for index in selected:
         plan = plans[index]
         try:
-            # A mode the task cannot run with comes before any source check.
-            if plan.continuity_mode == 'context_anchor' and not plan.passthrough and recipe['sampling_mode'] == 'selflift':
-                raise NativePlanError('ANCHOR_SELFLIFT', 'Anchor continuity does not run with SelfLift yet; use '
-                                      'single or dual, or another continuity for this task.', plan.segment_id)
             if index in previous_frames:
                 if index == 0 or recipe['target_width'] == recipe['target_height'] == 32:
                     raise NativePlanError('PREVIOUS_FRAME', 'A previous-frame reference requires a preceding video task.', plan.segment_id)

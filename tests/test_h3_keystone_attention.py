@@ -186,6 +186,9 @@ def test_install_balances_the_lighting_blocks_only_on_calls_that_hold_a_keystone
     # whose layout it cannot place them in, the block runs its own attention.
     assert torch.equal(_call(patched, 31, tokens, None), stock)
     assert torch.equal(_call(patched, 31, tokens, _mask({0: 0.0})), stock)
+    # A wrapper inside this one that tiles the video gives the blocks other rows than the mask describes.
+    tiled = torch.randn(11, 32)
+    assert torch.equal(_call(patched, 31, tiled, held), model.diffusion_model.blocks[31].attn(tiled.clone()))
     # At a balance next to 1 the balanced path gives the block's own result: its own projections,
     # normalization and head order.
     nearly = ka.install_keystone_attention(model, balance=1.00001)

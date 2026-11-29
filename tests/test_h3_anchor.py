@@ -231,6 +231,40 @@ def test_project_anchors_every_pass_with_the_matching_stage(monkeypatch, mode, o
     assert graph[saved[0]["lead_in_path"][0]]["inputs"]["filename_prefix"].endswith("/.staging_lead_in_1")
 
 
+def test_selflift_anchors_both_stages(monkeypatch):
+    module = _load_minimax_node(monkeypatch)
+    inputs = native_inputs("selflift", lowres_scale=[0.6])
+    _task_content(inputs)["continuity_mode"] = "context_anchor"
+    graph = module.EasyMultiTrackProject.execute(**inputs).expand
+    anchors = _anchor_nodes(graph)
+    sampler = next(node["inputs"] for node in graph.values()
+                   if node["class_type"] == "easy minimaxH3SelfLiftSampler" and "low_context_latent" in node["inputs"])
+    first = next(key for key in anchors if "first_pass" in key)
+    high = next(key for key in anchors if "selflift_high" in key)
+    # The low-resolution stage samples with the anchored model and latent at the target size, the
+    # high-resolution stage with its own model anchored the same way, both from the high keystone.
+    assert sampler["model"][0] == first and sampler["latent_image"][0] == first and sampler["highres_model"][0] == high
+    assert anchors[first]["inputs"]["anchor"][1] == anchors[high]["inputs"]["anchor"][1] == 4
+    assert anchors[high]["inputs"]["noise"] == anchors[first]["inputs"]["noise"] == 1.0
+    # The low-resolution stage holds the low-resolution tail, with the low-resolution keystone.
+    low = graph[sampler["low_context_latent"][0]]
+    assert low["class_type"] == "easy h3NativeAnchorLowContext" and low["inputs"]["anchor"][1] == 5
+    assert low["inputs"]["context_latent"][1] == 2
+
+
+def test_low_context_is_the_held_start_of_the_low_tail_with_the_low_keystone():
+    context = _numbered_context()
+    low = anchor_core.anchor_low_context(context, 39, 22, torch.full((1, 24, 1, 2, 2), 9.0))
+    video, audio = _streams(low)
+    # SelfLift writes the end of its low context over the held start, so only the seven held latents are kept.
+    assert video[0, 0, :, 0, 0].tolist() == [9, 2, 3, 4, 5, 6, 7] and audio.shape == _streams(context)[1].shape
+    assert _streams(anchor_core.anchor_low_context(context, 39, 22))[0][0, 0, :, 0, 0].tolist() == [1, 2, 3, 4, 5, 6, 7]
+    assert _streams(anchor_core.anchor_low_context(context, 39, 39))[0].shape[2] == 12
+    assert _streams(context)[0][0, 0, 0, 0, 0] == 1  # The saved context is left alone.
+    with pytest.raises(ValueError, match="does not match"):
+        anchor_core.anchor_low_context(context, 39, 22, torch.zeros(1, 24, 1, 4, 4))
+
+
 def test_only_anchor_continuations_save_a_lead_in(monkeypatch):
     module = _load_minimax_node(monkeypatch)
     graph = module.EasyMultiTrackProject.execute(**native_inputs()).expand
