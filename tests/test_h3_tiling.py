@@ -202,37 +202,30 @@ def test_tiled_model_runs_spatial_tiling_before_existing_diffusion_wrappers():
     class _Patcher:
         def __init__(self):
             self.model = tiling.comfy.model_base.MiniMaxH3()
-            self.model_options = {
-                "transformer_options": {
-                    "wrappers": {
-                        "diffusion_model": {
-                            "easy_media_h3_keystone_attention": [lambda *_a, **_k: None]
-                        }
-                    }
+            self.wrappers = {
+                "diffusion_model": {
+                    "easy_media_h3_keystone_attention": [lambda *_a, **_k: None]
                 }
             }
+            self.model_options = {}
 
         def clone(self):
             copy = _Patcher()
             copy.model = self.model
-            copy.model_options = {
-                "transformer_options": {
-                    "wrappers": {
-                        kind: dict(entries)
-                        for kind, entries in self.model_options["transformer_options"]["wrappers"].items()
-                    }
-                }
+            copy.wrappers = {
+                kind: {k: list(v) for k, v in entries.items()}
+                for kind, entries in self.wrappers.items()
             }
+            copy.model_options = dict(self.model_options)
             return copy
 
         def add_wrapper_with_key(self, kind, key, wrapper):
-            wrappers = self.model_options["transformer_options"]["wrappers"].setdefault(kind, {})
-            wrappers.setdefault(key, []).append(wrapper)
+            self.wrappers.setdefault(kind, {}).setdefault(key, []).append(wrapper)
 
     original = _Patcher()
     patched = tiling.tiled_model(original, [(1, 24, 4, 8, 12), (1, 32, 2, 10)], tile_count=2)
-    keys = list(patched.model_options["transformer_options"]["wrappers"]["diffusion_model"])
+    keys = list(patched.wrappers["diffusion_model"])
     assert keys == ["selflift_high_resolution_tiling", "easy_media_h3_keystone_attention"]
-    assert list(original.model_options["transformer_options"]["wrappers"]["diffusion_model"]) == [
+    assert list(original.wrappers["diffusion_model"]) == [
         "easy_media_h3_keystone_attention"
     ]

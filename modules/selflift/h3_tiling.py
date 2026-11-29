@@ -397,18 +397,21 @@ def tiled_model(model, latent_shapes, tile_count: int = 0):
     wrapper_kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
     wrapper_key = "selflift_high_resolution_tiling"
     patched.add_wrapper_with_key(wrapper_kind, wrapper_key, partial(_tiled_forward, plan=plan))
-    diffusion_wrappers = (
-        patched.model_options.get("transformer_options", {})
-        .get("wrappers", {})
-        .get(wrapper_kind)
-    )
-    if isinstance(diffusion_wrappers, dict) and wrapper_key in diffusion_wrappers:
-        # Run spatial tiling outside per-call wrappers such as Keystone Attention so each tile
-        # receives its own cropped video and denoise_mask.
-        patched.model_options["transformer_options"]["wrappers"][wrapper_kind] = {
-            wrapper_key: diffusion_wrappers[wrapper_key],
-            **{k: v for k, v in diffusion_wrappers.items() if k != wrapper_key},
-        }
+    # Run spatial tiling outside per-call wrappers such as Keystone Attention so each tile
+    # receives its own cropped video and denoise_mask. ModelPatcher stores wrappers in
+    # patched.wrappers and merges them into transformer_options["wrappers"] before sampling.
+    for container in (
+        getattr(patched, "wrappers", None),
+        patched.model_options.get("transformer_options", {}).get("wrappers"),
+    ):
+        diffusion_wrappers = (
+            container.get(wrapper_kind) if isinstance(container, dict) else None
+        )
+        if isinstance(diffusion_wrappers, dict) and wrapper_key in diffusion_wrappers:
+            container[wrapper_kind] = {
+                wrapper_key: diffusion_wrappers[wrapper_key],
+                **{k: v for k, v in diffusion_wrappers.items() if k != wrapper_key},
+            }
     patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.PREPARE_SAMPLING,
                                  wrapper_key,
                                  partial(_prepare_tiled_sampling, latent_shapes=tuple(tuple(shape) for shape in latent_shapes), plan=plan))
