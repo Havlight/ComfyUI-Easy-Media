@@ -124,12 +124,12 @@ custom 示例：
 }
 ```
 
-- `task_mode`: `default`、`l2v`、`ref`、`edit`。
-- `continuity_mode`: `shot`（独立镜头）、`context`（普通上下文衔接）、`context_drift`（上下文漂移控制）或 `context_anchor`（上下文锚定）；其他值会被拒绝。
+- `task_mode`: `default`、`l2v`、`ref`、`edit`、`passthrough`。
+- `continuity_mode`: `shot`（独立镜头，首段固定为 `shot`）、`context`（普通上下文衔接）、`context_drift`（上下文漂移控制）或 `context_anchor`（上下文锚定）；其他值会被拒绝。
 - `drift_taper_steps`（可选，0–12 的整数，默认 4）、`drift_taper_floor`（可选，0–1，默认 0）与 `drift_taper_low_only`（可选布尔值，默认 false）：仅对 `context_drift` 生效，调整衔接处的渐变；4 步、权重 0 即原本的漂移控制，0 步为不渐变。保持默认值时删除字段；用户没有要求时不要添加。
 - `anchor_noise`（可选，0、0.6、0.8 或 1，默认 1）、`anchor_attention`（可选布尔值，默认 true）与 `anchor_restart`（可选布尔值，默认 false）：仅对 `context_anchor` 生效，见 [plan-file.md](plan-file.md) 的 `anchor`。保持默认值时删除字段；用户没有要求时不要添加。
 - `ref_image_size`: `match` 或 `max`。
-- `images` 最多 9 张，顺序决定 Picture 引用顺序。
+- `images` 最多 9 张；`ref`／`edit` 按列表顺序对应 `<Picture N>`，`default`／`l2v` 仅实际生效的首尾帧对应 `<Picture N>`（接续段略过首帧，见 [writing.md](writing.md)）。
 - 编辑已有任务时保留未要求改变的 `system_prompt`、prompt variant、连续性和参考图策略。
 - 若当前 variant 为 `b`，应修改 `user_prompt_b`；否则修改 `user_prompt`。不要无意切换 variant。
 
@@ -178,7 +178,7 @@ custom 示例：
 
 `context_drift` 是“上下文漂移控制”衔接模式：沿用前一段的场景和运动上下文，同时允许模型根据参考视频替换主体、人物、物体或局部区域。用户提供视频作为主体替换、人物替换、物体替换、服装/脸部等局部替换参考时，按以下规则编排：
 
-- 将本次范围内所有 task segment 的 `content.continuity_mode` 设为 `context_drift`；不要只修改第二段或后续片段。首段虽然没有前序生成上下文，也保持同一模式，以便项目元数据和后续重生成一致。
+- 将范围内第一个被锁定的 task segment 设为 `shot`（时间轴首段或锁定视频的起始段不接续前序画面），后续 task segment 的 `content.continuity_mode` 设为 `context_drift`。
 - 参考视频放在 video track，并覆盖全部目标 task segment 的时间范围。若它还需要跨任务作为模型参考，在视频片段 `content` 上设置 `shared_reference: true`。
 - 在该 video track 设置轨道级 `audio_locked: true`，让源视频时间驱动生成；同时只把其他 video track 的 `audio_locked` 显式设为 `false`。若要替换原声，可另锁定一条 audio track，后者会优先作为音频来源。仅沿用视频原声时，锁定前确认视频包含可用音轨并覆盖全部目标 task segment。
 - 用户明确指定片段长度或边界时以用户要求为准。否则按连续 10 秒拆分 task segment：每段帧数为 `round(10 * frame_rate)`，最后一段使用参考视频的剩余帧，不补齐、不丢弃余数，也不创建空末段。参考视频本身可保留为覆盖完整范围的单个 video segment，无需为每个 task segment 重复复制。

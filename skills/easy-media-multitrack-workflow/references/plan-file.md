@@ -24,9 +24,10 @@ MultiTrack Editor 在 MiniMax 格式下，工具栏有「导出规划」与「�
     {
       "id": "导出时带上的既有任务 id",
       "seconds": 5,
-      "continuity": "context_drift",
+      "mode": "ref",
+      "continuity": "context_anchor",
       "images": ["C:/素材/alice.png"],
-      "prompt": "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] ..."
+      "prompt": "subject_definitions:\n<Subject 1> is the young woman in <Picture 1> ...\n\nsummary:\n[reference generation] ..."
     }
   ],
   "tracks": [
@@ -46,7 +47,7 @@ MultiTrack Editor 在 MiniMax 格式下，工具栏有「导出规划」与「�
   - 更新时没写的字段保持原值；新任务没写的字段用默认值（`mode: default`、`continuity: shot`、空提示词）。
 - `seconds`：新任务必填。会依 H3 的帧格对齐，例如 5 秒的独立镜头会变成 124 帧（约 5.17 秒），预览会列出调整。
 - `gap_before`：与前一段之间的空白秒数，默认 0；接续段（`context`、`context_drift`、`context_anchor`）一定紧接前一段。
-- `mode`：`default`、`ref`、`edit`、`l2v`、`passthrough`。
+- `mode`：`default`、`ref`、`edit`、`l2v`、`passthrough`。注意接续段在 `default` 下会略过第一张首帧图（避免跟重绘的上下文重叠冲突），只有挂 2 张以上图片时最后一张会作为尾帧 `<Picture 1>`；接续段要用参考图请设 `mode: "ref"`。
 - `continuity`：`shot`、`context`、`context_drift`、`context_anchor`；第一段只能是 `shot`。接着上一段时用 `context_anchor`；被锁定视频的任务或用户要求时用 `context_drift`；`context` 只在用户要求时用。
 - `seam`（只用于 `context_drift`）：接缝的处理。新的 `context_drift` 任务不写时用 `"soft"`；用户要求接缝贴紧上一段时写 `"clean"`。
 - `anchor`（只用于 `context_anchor`）：锚定接续把每段拉回锚点（这条链的第一段）的样子，减少长镜头逐段累积的颜色与清晰度偏移；每段会重画上一段最后 39 帧中的后 17 帧，合并的影片在上一段结尾播这段的版本。不写就不动，新任务即默认；`"default"` 改回默认；`"restart"` 让这段不被拉回，之后的锚定段落改以它为锚点：场景在这段换掉或一路在变（转场、走过不同地方）的段落都标上；新场景会持续好几段时，第一个完整呈现新场景的段也标上，之后的段落会以它为锚点。场景不变的长镜头不要标。
@@ -94,7 +95,7 @@ agent 可以做的只有这些：
 
 导出文件里片段的 `start`、`end`、`from`（从素材第几秒开始）、`volume`、`shared` 和轨道的 `volume` 是还原用的资料，保持原样，不要自行裁切或调整；除了 `until`，裁切、分割、音量这类编辑由人在 Editor 里做。同一条轨道的片段不能重叠，预览会列为错误；任务排到锁定音频的结尾之后时会警告。
 
-锁定视频轨在执行前有两个检查，预览就会列为错误：跟它重叠的任务要用 `ref` 或 `edit`（或 `passthrough`）；它要盖满每个重叠任务的整段，接续任务（`context`、`context_drift`）还要多盖前面 39 帧。所以第一个被锁定的任务用 `shot`，片段用 `until` 结束在最后一个被锁定的任务。
+锁定视频轨在执行前有两个检查，预览就会列为错误：跟它重叠的任务要用 `ref` 或 `edit`（或 `passthrough`）；它要盖满每个重叠任务的整段，接续任务（`context`、`context_drift`、`context_anchor`）还要多盖前面 39 帧。所以第一个被锁定的任务用 `shot`，片段用 `until` 结束在最后一个被锁定的任务。
 
 ## 片段 LoRA
 

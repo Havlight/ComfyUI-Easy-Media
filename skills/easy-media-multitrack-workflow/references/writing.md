@@ -11,8 +11,8 @@ H3 的提示词有固定的写法。规划与动笔前依序必读：
 | 任务 `mode` | 指南 | 这段怎么生成 |
 |---|---|---|
 | `ref`、`edit` | [prompts/ref.md](prompts/ref.md) | 参考图片、视频、音频生成（`ref`），或编辑视频（`edit`） |
-| `default` | [prompts/base.md](prompts/base.md) | 没有图片是 T2VA；第一张图是首帧（I2VA）；两张以上时最后一张是尾帧（FL2VA），中间的图不会用到 |
-| `l2v` | [prompts/base.md](prompts/base.md) | 最后一张图是尾帧（L2VA），其他图不会用到 |
+| `default` | [prompts/base.md](prompts/base.md) | 没有图片是 T2VA；独立镜头（`shot`）第一张图是首帧（I2VA）、两张以上最后一张是尾帧（FL2VA）；接续段会略过首帧图，两张以上时最后一张作为尾帧（`<Picture 1>`），其余图不会用到 |
+| `l2v` | [prompts/base.md](prompts/base.md) | 最后一张图是尾帧（L2VA，固定对应 `<Picture 1>`），其他图不会用到 |
 | `passthrough` | 不需要 | 不采样，直接输出来源视频 |
 
 - 指南是写给「改写用户描述」的模型看的：你从用户需求整理出的这段内容，就是指南说的原始描述。
@@ -28,7 +28,7 @@ H3 的提示词有固定的写法。规划与动笔前依序必读：
 ```
 
 - 编号规则（公用图在前、锁定视频固定是 `<Video 1>`、视频原声先占 `<Audio N>`）由转换计算，不用自己推。改了参考素材或轨道后重新转换再核对；转换不占 GPU。
-- `default`、`l2v` 的标签会注明 `first frame`、`last frame`，不会用到的图写 `unused`。
+- `default`、`l2v` 按实际送入的画面帧给 `<Picture N>` 编号（首帧、尾帧最多占 `<Picture 1>`、`<Picture 2>`；`l2v` 与接续段的尾帧是 `<Picture 1>`），不会用到的图以 `image N` 标示 `unused`（接续段略过的首帧标 `unused (skipped on continuation)`），提示词不要引用它们。
 - 报告的 `seconds` 是对齐帧格后的实际长度（例如 24fps 下 5 秒的独立镜头是 5.17 秒，14 秒是 14.21 秒）。对齐句的秒数、`[Shot N] At MM:SS.mmm` 的切镜时间，以及段内时间窗 `At MM:SS.mmm-MM:SS.mmm,` 的末尾秒数，一律以 `seconds` 为准（勿直接填未对齐的 `.000` 整数秒）。
 - 接续段的上一段画面在 latent 层接上，不占标签，不用为它写 `<Video N>`。分页里已有的 `previous_frame` 会占一个 `<Picture N>`。
 
