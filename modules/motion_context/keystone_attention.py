@@ -233,7 +233,7 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
     if chosen[-1] >= len(h3_blocks):
         raise ValueError(f"easy h3 anchor: Keystone Attention runs on blocks up to {chosen[-1]}; "
                          f"this model has {len(h3_blocks)}")
-    noted = {"shares": False, "sparse": False}
+    noted = {"shares": False, "sparse": False, "layout": False}
 
     # ComfyUI's Model Sparse Attention swaps a block's whole attention for its sparse one, which
     # would skip this. On model calls where the balance applies, these blocks run with their
@@ -302,6 +302,11 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
                          (torch.nonzero(state["context"]).flatten() + start).to(device))
                 break
         state["cache"][cache_key] = found
+        if found is None and not noted["layout"]:
+            # A wrapper inside this one changed the video the blocks see (spatial tiles).
+            noted["layout"] = True
+            LOGGER.warning("Keystone attention: the model call's video rows are not the ones its noise mask "
+                           "describes (tiled sampling?); those calls run without the balance")
         return found
 
     def note_shares(block: int) -> Callable[[torch.Tensor, torch.Tensor, torch.Tensor], None] | None:

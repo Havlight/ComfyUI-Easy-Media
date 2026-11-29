@@ -140,6 +140,33 @@ def anchor_hold_latent(
     return output, held_steps, originals
 
 
+def anchor_low_context(context_latent: dict[str, Any], context_frames: int, held_frames: int,
+                       keystone: torch.Tensor | None = None) -> dict[str, Any]:
+    """The start SelfLift's low-resolution stage holds: the held latents of the previous task's
+    low-resolution tail, with the low-resolution keystone in the first.
+
+    SelfLift writes the end of its low context over the held start of the downsized latent, so
+    the context is cut to the held latents here.
+    """
+    who = "easy h3 anchor low context"
+    blocks, _, covered = _video_tail_from_latent(context_latent, int(context_frames))
+    if covered != int(context_frames):
+        raise RuntimeError(f"{who}: the context span changed")
+    held_steps = _steps_for_frames(int(held_frames))
+    if held_steps is None or int(held_frames) > int(context_frames):
+        raise ValueError(f"{who}: {held_frames} held frames do not end on a latent within the overlap")
+    video = torch.cat(blocks, dim=2)[:, :, :held_steps].clone()
+    if keystone is not None:
+        if keystone.ndim != 5 or keystone.shape[2] != 1:
+            raise ValueError(f"{who}: expected the keystone as [B, C, 1, H, W]")
+        if keystone.shape[1] != video.shape[1] or keystone.shape[3:] != video.shape[3:]:
+            raise ValueError(f"{who}: the keystone {tuple(keystone.shape)} does not match the context {tuple(video.shape)}")
+        video[:, :, 0:1] = keystone.to(device=video.device, dtype=video.dtype)
+    output = context_latent.copy()
+    output["samples"] = _official_nested_tensor((video, *_streams_from_latent(context_latent)[1:]))
+    return output
+
+
 def anchor_keystone_latent(source: dict[str, Any], drawn_from_frame: int) -> torch.Tensor:
     """The keystone of an anchor task's saved latent, as [B, C, 1, H, W].
 

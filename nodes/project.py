@@ -1729,6 +1729,16 @@ class EasyMultiTrackProject(io.ComfyNode):
                     "enabled_tiling": tiling_enabled,
                     "tile_count": tile_count,
                 }
+                if has_context_continuity and anchor is not None:
+                    # The anchored latent is at the target size. The high-resolution stage gets the
+                    # same keystone attention and restore on its own model; the low-resolution stage
+                    # holds the low-resolution tail with the low-resolution keystone.
+                    selflift_inputs["highres_model"] = graph.node(
+                        "easy h3NativeAnchor", id=f"selflift_high_anchor_{task_index}",
+                        model=task_second_model, latent=prepared_native.out(0),
+                        context_latent=first_pass_context_latent, noise=anchor.noise,
+                        attention=anchor.attention, freeze_audio=False,
+                        **({"anchor": prepared_native.out(4)} if anchored else {})).out(0)
                 if has_context_continuity and uses_swap:
                     selflift_inputs["highres_model"] = graph.node(
                         "easy h3NativeDriftModel", id=f"native_selflift_high_drift_{task_index}",
@@ -1747,7 +1757,11 @@ class EasyMultiTrackProject(io.ComfyNode):
                     has_context_continuity
                     and previous_low_context_latent is not None
                 ):
-                    selflift_inputs["low_context_latent"] = previous_low_context_latent
+                    selflift_inputs["low_context_latent"] = (
+                        previous_low_context_latent if anchor is None else graph.node(
+                            "easy h3NativeAnchorLowContext", id=f"selflift_low_anchor_{task_index}",
+                            context_latent=previous_low_context_latent,
+                            **({"anchor": prepared_native.out(5)} if anchored else {})).out(0))
                 if previous_artifact is not None:
                     selflift_inputs["previous"] = previous_artifact
                 selflift_sample = graph.node(
