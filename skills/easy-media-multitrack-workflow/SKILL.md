@@ -9,6 +9,7 @@ description: "Plan, build and run ComfyUI Easy Media MultiTrack (MiniMax H3) vid
 
 ## 必守规则
 
+- **写新规划前必并行读完并填 `brief`**：动笔写任何新规划或提示词前，必须于同回合并行读完 [references/craft.md](references/craft.md)、[references/camera.md](references/camera.md)、[references/writing.md](references/writing.md)、对应 `mode` 的 `references/prompts/*.md`，并扫描 `references/modules/` 与 `references/optional/` 首行（禁止凭记忆跳读）。新规划 JSON 顶层必填 `"brief": {"camera_mode": …, "modules": […], "optional": […]}`（合法名称以 `camera.md` 与对应文件夹实际文件为准，没用到填 `[]`；`apply` 会动态校验并在送入 Editor 前自动剥除）。
 - **用哪个工作流要问**：`plan_workflow.py tabs` 列出开着的分页；存在 ComfyUI 但没打开的工作流可能有几百个，用 `tabs --saved 关键字` 找（列出 key 含每个词的）。用户指名的工作流只对上一个时直接用，没打开也一样，`apply` 会打开原文件。用户没说用哪个，或名称对不上、有几个相近的时，列出来问用户，不要自己挑。用户说「用默认」才用 `assets/templates/v1.3.0-blank-workflow.json`（`apply --file` 开成未存档复本），并提醒用户它的模型文件名可能跟本机不同。
 - **执行要明确授权**：只有用户说「执行、生成、出片、排队」时才排入队列；「规划、写进去」只改分页。
 - **设置照分页**：Project 与 Editor 的设置不在规划里，默认照分页；用户要求改时才用 `--sampling`、`--set`（见「设置」），交付时列出改了哪些。
