@@ -12,6 +12,7 @@ import folder_paths
 import torch
 from comfy_api.latest import io
 
+from ..utils.h3_anchor import DEFAULT_ANCHOR_ATTENTION, DEFAULT_ANCHOR_NOISE, anchor_held_frames
 from ..utils.h3_native import (
     anchor_stage_compatible, native_lead_in_media, new_native_metadata, prepare_native_canvas,
     slice_native_context, stamp_native_result, trim_native_media, validate_native_latent,
@@ -417,8 +418,6 @@ class EasyH3NativeAnchor(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        from ..utils.h3_anchor import DEFAULT_ANCHOR_ATTENTION, DEFAULT_ANCHOR_NOISE
-
         return io.Schema(node_id="easy h3NativeAnchor", display_name="H3 Native Anchor Stage", category="EasyUse/H3/dev",
                          is_dev_only=True,
                          inputs=[io.Model.Input("model"), io.Latent.Input("latent"), io.Latent.Input("context_latent"),
@@ -432,10 +431,9 @@ class EasyH3NativeAnchor(io.ComfyNode):
     @classmethod
     def execute(cls, model: Any, latent: dict[str, Any], context_latent: dict[str, Any],
                 anchor: dict[str, Any] | None = None, second_model: Any = None,
-                noise: float = 1.0, attention: bool = True,
+                noise: float = DEFAULT_ANCHOR_NOISE, attention: bool = DEFAULT_ANCHOR_ATTENTION,
                 freeze_audio: bool = False) -> io.NodeOutput:
         from ..modules.motion_context.anchor import anchor_hold_latent, graft_keystone, install_anchor_model
-        from ..utils.h3_anchor import anchor_held_frames
         from ..utils.h3_native_timing import CONTEXT_FRAMES
 
         parent = context_latent.get("h3_native_source") or {}
@@ -464,8 +462,6 @@ class EasyH3NativeAnchorLowContext(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        from ..utils.h3_anchor import DEFAULT_ANCHOR_NOISE
-
         return io.Schema(node_id="easy h3NativeAnchorLowContext", display_name="H3 Native Anchor Low Context",
                          category="EasyUse/H3/dev", is_dev_only=True,
                          inputs=[io.Latent.Input("context_latent"), io.Latent.Input("anchor", optional=True),
@@ -474,9 +470,8 @@ class EasyH3NativeAnchorLowContext(io.ComfyNode):
 
     @classmethod
     def execute(cls, context_latent: dict[str, Any], anchor: dict[str, Any] | None = None,
-                noise: float = 0.0) -> io.NodeOutput:
+                noise: float = DEFAULT_ANCHOR_NOISE) -> io.NodeOutput:
         from ..modules.motion_context.anchor import anchor_low_context
-        from ..utils.h3_anchor import anchor_held_frames
         from ..utils.h3_native_timing import CONTEXT_FRAMES
 
         parent = context_latent.get("h3_native_source") or {}

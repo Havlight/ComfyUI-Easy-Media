@@ -381,6 +381,10 @@ def test_anchor_stage_node_holds_grafts_and_patches_the_model(monkeypatch):
     model, latent, second = runtime.EasyH3NativeAnchor.execute(_Model(), _av(22), _sliced(_numbered_context()), anchor=anchor).values
     assert second is None
     assert _streams(latent)[0][0, 0, :8, 0, 0].tolist() == [7, 2, 3, 4, 5, 6, 7, 0]
+    # Direct execute() defaults stay aligned with DEFAULT_ANCHOR_NOISE (0.8).
+    assert _streams(latent, "noise_mask")[0][0, 0, 1, 0, 0].item() == pytest.approx(DEFAULT_ANCHOR_SETTINGS.noise)
+    low_default = runtime.EasyH3NativeAnchorLowContext.execute(_sliced(_numbered_context()), anchor=anchor).values[0]
+    assert sorted(low_default[anchor_core.LOW_ORIGINALS_KEY]) == [0, 1, 2, 3, 4, 5]
     # Keystone Attention goes on the model of an anchored task, with the restore.
     assert len(attended) == 1 and model.wrappers == [("outer_sample", anchor_core._RESTORE_KEY)]
     # SelfLift passes second_model: low_model gets Keystone Attention only, high_model gets attention + restore.
