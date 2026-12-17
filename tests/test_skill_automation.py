@@ -790,3 +790,71 @@ def test_wait_reports_the_node_that_failed(submit_module, monkeypatch):
     monkeypatch.setattr(submit_module, "request_json", lambda *_args, **_kwargs: entry)
     assert submit_module.generation_state("http://comfy", "p1") == {
         "state": "error", "node_type": "easy multitrackProject", "message": "Out of memory"}
+
+
+def test_brief_validation_requires_brief_only_for_new_prompted_tasks_and_validates_files():
+    plan_mod = _load("plan_workflow_for_brief", SCRIPTS / "plan_workflow.py")
+    new_prompted = {"version": 1, "tasks": [{"id": "s01", "seconds": 5, "prompt": "A woman walks in."}]}
+
+    with pytest.raises(plan_mod.PlanError, match="missing top-level `brief`.*--skip-brief"):
+        plan_mod.validate_and_strip_brief(new_prompted, existing_task_ids=set())
+
+    # Allowed without brief: no prompt, whitespace prompt, passthrough, existing task, --from-run, --skip-brief.
+    for plan, existing, kwargs in (
+        ({"version": 1, "tasks": [{"id": "s01", "seconds": 5}]}, set(), {}),
+        ({"version": 1, "tasks": [{"id": "s01", "seconds": 5, "prompt": "   "}]}, set(), {}),
+        ({"version": 1, "tasks": [{"id": "s01", "seconds": 5, "mode": "passthrough", "prompt": "kept"}]}, set(), {}),
+        (new_prompted, {"s01"}, {}),
+        (new_prompted, set(), {"is_from_run": True}),
+        ({**new_prompted, "brief": "ignored"}, set(), {"skip_brief": True}),
+    ):
+        stripped, brief = plan_mod.validate_and_strip_brief(plan, existing, **kwargs)
+        assert "brief" not in stripped and brief is None
+
+    # Empty brief object {} and arbitrary camera_mode strings are accepted; modules/optional filenames are verified.
+    stripped, brief = plan_mod.validate_and_strip_brief({**new_prompted, "brief": {}}, set())
+    assert "brief" not in stripped and brief == {}
+
+    stripped, brief = plan_mod.validate_and_strip_brief(
+        {**new_prompted, "brief": {"camera_mode": "follow_source", "modules": ["2d-anime.md"], "optional": ["lighting"]}},
+        set(),
+    )
+    assert "brief" not in stripped
+    assert brief == {"camera_mode": "follow_source", "modules": ["2d-anime"], "optional": ["lighting"]}
+
+    for bad_brief, pattern in (
+        ("not-an-object", "JSON object"),
+        ({"camera_mode": ""}, "camera_mode"),
+        ({"modules": ["does-not-exist"]}, "brief.modules"),
+        ({"optional": ["does-not-exist"]}, "brief.optional"),
+    ):
+        with pytest.raises(plan_mod.PlanError, match=pattern):
+            plan_mod.validate_and_strip_brief({**new_prompted, "brief": bad_brief}, set())
+
+
+def test_apply_enforces_brief_on_new_prompted_tasks_and_supports_skip_brief(tmp_path):
+    fake, page = FakeComfy(tmp_path), template_page()
+    base_plan = {"version": 1, "tasks": [{"id": "s01", "seconds": 5, "prompt": "A bright street."}]}
+    plan_path = write_plan(tmp_path, base_plan)
+
+    code, stdout, stderr = with_comfy(fake, page, 1, str(SCRIPTS / "plan_workflow.py"), "apply", str(plan_path),
+                                      "--tab", TAB, "--project-name", "mv")
+    assert code == 2, stderr
+    assert "missing top-level `brief`" in json.loads(stdout)["errors"][0]
+
+    # --skip-brief bypasses validation for copying an already-exported plan between tabs.
+    page = template_page()
+    code, stdout, stderr = with_comfy(fake, page, 3, str(SCRIPTS / "plan_workflow.py"), "apply", str(plan_path),
+                                      "--tab", TAB, "--project-name", "mv", "--skip-brief")
+    assert code == 0, stderr
+    assert "brief" not in json.loads(stdout)
+
+    # A valid brief passes, appears in the report, and is stripped before Editor conversion.
+    page = template_page()
+    brief_plan = write_plan(tmp_path, {**base_plan, "brief": {"camera_mode": "follow_source", "modules": []}})
+    code, stdout, stderr = with_comfy(fake, page, 3, str(SCRIPTS / "plan_workflow.py"), "apply", str(brief_plan),
+                                      "--tab", TAB, "--project-name", "mv")
+    assert code == 0, stderr
+    report = json.loads(stdout)
+    assert report["brief"] == {"camera_mode": "follow_source", "modules": []}
+    assert "brief" not in page.jobs[1]["plan"]

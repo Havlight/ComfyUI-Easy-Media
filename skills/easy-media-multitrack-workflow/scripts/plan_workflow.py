@@ -522,74 +522,65 @@ def settings_since(recorded: dict, current: dict) -> dict:
 
 
 SKILL_REF_DIR = Path(__file__).resolve().parent.parent / "references"
-CAMERA_MODE_RE = re.compile(r"^\d+\.\s+.*?[（(]`([^`]+)`[）)]")
 
 
-def _dynamic_skill_catalog() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    """Dynamically load valid camera modes, modules, and optional files from references/ (SSOT)."""
-    modes: dict[str, str] = {}
-    camera_md = SKILL_REF_DIR / "camera.md"
-    if camera_md.is_file():
-        for line in camera_md.read_text(encoding="utf-8").splitlines():
-            m = CAMERA_MODE_RE.match(line.strip())
-            if m:
-                canonical = m.group(1).strip()
-                modes[canonical.lower()] = canonical
-
-    def scan_dir(sub: str) -> dict[str, str]:
-        d = SKILL_REF_DIR / sub
-        if not d.is_dir():
-            return {}
-        return {p.stem.lower(): p.stem for p in sorted(d.glob("*.md"))}
-
-    return modes, scan_dir("modules"), scan_dir("optional")
+def _skill_reference_names(subfolder: str) -> dict[str, str]:
+    """Return {lowercase_stem: canonical_stem} for Markdown files under references/<subfolder>."""
+    directory = SKILL_REF_DIR / subfolder
+    if not directory.is_dir():
+        return {}
+    return {path.stem.lower(): path.stem for path in sorted(directory.glob("*.md"))}
 
 
 def validate_and_strip_brief(
     plan: dict[str, Any],
     existing_task_ids: set[str],
     is_from_run: bool = False,
+    skip_brief: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Validate top-level `brief` against live references/ files, then strip it before Editor import."""
+    """Require a top-level `brief` when adding new non-passthrough tasks with prompts, then strip it."""
+    stripped = {k: v for k, v in plan.items() if k != "brief"}
+    if skip_brief:
+        return stripped, None
+
     brief = plan.get("brief")
     tasks = plan.get("tasks") if isinstance(plan.get("tasks"), list) else []
-    has_new_tasks = (not existing_task_ids) or any(
-        not isinstance(t, dict) or not t.get("id") or t.get("id") not in existing_task_ids
+    has_new_prompted_tasks = any(
+        isinstance(t, dict)
+        and str(t.get("mode", "default")).lower() != "passthrough"
+        and isinstance(t.get("prompt"), str)
+        and bool(t["prompt"].strip())
+        and (not t.get("id") or t.get("id") not in existing_task_ids)
         for t in tasks
     )
     if brief is None:
-        if is_from_run or not has_new_tasks:
-            return plan, None
+        if is_from_run or not has_new_prompted_tasks:
+            return stripped, None
         raise PlanError(
-            "Plan is missing top-level `brief` (camera_mode, modules, optional). "
-            "Read references/craft.md, references/camera.md, references/writing.md, and scan "
-            "references/modules/ & references/optional/ before applying a new plan."
+            "Plan is missing top-level `brief`. Read references/craft.md, references/camera.md, "
+            "references/writing.md, and scan references/modules/ & references/optional/ before "
+            "applying new prompted tasks (or pass --skip-brief when copying an exported plan)."
         )
     if not isinstance(brief, dict):
-        raise PlanError("brief must be a JSON object with keys: camera_mode, modules, optional.")
+        raise PlanError("brief must be a JSON object.")
 
-    missing = [k for k in ("camera_mode", "modules", "optional") if k not in brief]
-    if missing:
-        raise PlanError(f"brief is missing required key(s): {', '.join(missing)}.")
+    clean_brief: dict[str, Any] = {}
+    if brief.get("camera_mode") is not None:
+        raw_modes = brief["camera_mode"]
+        mode_list = [raw_modes] if isinstance(raw_modes, str) else raw_modes
+        if not isinstance(mode_list, list) or not mode_list or not all(isinstance(x, str) and x.strip() for x in mode_list):
+            raise PlanError("brief.camera_mode must be a non-empty string or list of strings.")
+        cleaned_modes = [x.strip() for x in mode_list]
+        clean_brief["camera_mode"] = cleaned_modes[0] if len(cleaned_modes) == 1 else cleaned_modes
 
-    valid_modes, valid_modules, valid_optional = _dynamic_skill_catalog()
-
-    raw_modes = brief["camera_mode"]
-    mode_list = [raw_modes] if isinstance(raw_modes, str) else raw_modes
-    if not isinstance(mode_list, list) or not mode_list or not all(isinstance(x, str) and x.strip() for x in mode_list):
-        raise PlanError("brief.camera_mode must be a non-empty string or list of strings (see references/camera.md).")
-    bad_modes = [x for x in mode_list if x.strip().lower() not in valid_modes]
-    if bad_modes:
-        raise PlanError(
-            f"brief.camera_mode has unrecognized value(s): {', '.join(bad_modes)}. "
-            "Read references/camera.md and use the exact mode name(s) defined there."
-        )
-
-    def check_file_list(field: str, raw: Any, valid: dict[str, str], folder: str) -> list[str]:
+    def check_file_list(field: str, subfolder: str) -> list[str] | None:
+        raw = brief.get(field)
+        if raw is None:
+            return None
         if not isinstance(raw, list) or not all(isinstance(x, str) and x.strip() for x in raw):
             raise PlanError(f"brief.{field} must be a list of strings (use [] if none).")
-        cleaned = []
-        bad = []
+        valid = _skill_reference_names(subfolder)
+        cleaned, bad = [], []
         for item in raw:
             key = item.strip()
             if key.lower().endswith(".md"):
@@ -601,19 +592,15 @@ def validate_and_strip_brief(
         if bad:
             raise PlanError(
                 f"brief.{field} has unknown entry(ies): {', '.join(bad)}. "
-                f"Scan {folder} and use exact filenames (or [] if none)."
+                f"Scan references/{subfolder}/ and use exact filenames (or [] if none)."
             )
         return cleaned
 
-    clean_modules = check_file_list("modules", brief["modules"], valid_modules, "references/modules/")
-    clean_optional = check_file_list("optional", brief["optional"], valid_optional, "references/optional/")
-    clean_modes = [valid_modes[x.strip().lower()] for x in mode_list]
-    clean_brief = {
-        "camera_mode": clean_modes[0] if len(clean_modes) == 1 else clean_modes,
-        "modules": clean_modules,
-        "optional": clean_optional,
-    }
-    stripped = {k: v for k, v in plan.items() if k != "brief"}
+    for field in ("modules", "optional"):
+        checked = check_file_list(field, field)
+        if checked is not None:
+            clean_brief[field] = checked
+
     return stripped, clean_brief
 
 
@@ -632,7 +619,12 @@ def apply(args: argparse.Namespace) -> int:
     existing_task_ids = {
         t.get("id") for t in existing_plan.get("tasks", []) if isinstance(t, dict) and t.get("id")
     }
-    plan, validated_brief = validate_and_strip_brief(plan, existing_task_ids, is_from_run=bool(args.from_run))
+    plan, validated_brief = validate_and_strip_brief(
+        plan,
+        existing_task_ids,
+        is_from_run=bool(args.from_run),
+        skip_brief=bool(getattr(args, "skip_brief", False)),
+    )
 
     # A run setting fed by a link keeps the link's value; the run range follows it.
     linked_run = [name for name in RUN_SETTINGS if _link_origin(workflow, project, name) is not None]
@@ -817,6 +809,8 @@ def build_parser() -> argparse.ArgumentParser:
     apply_parser.add_argument("--set", action="append", metavar="NODE.NAME=VALUE",
                               help="Also set a Project or Editor setting by its name in `read`, such as "
                                    "project.seed=7 or editor.resolution.width=1024; repeat for more")
+    apply_parser.add_argument("--skip-brief", action="store_true",
+                              help="Skip top-level `brief` validation (for copying an already-exported plan between tabs)")
     project_parser = commands.add_parser("project", help="List each task's saved versions")
     project_parser.add_argument("--name", required=True, help="The project_name")
     select_parser = commands.add_parser("select", help="Make one saved version the one a task uses")
