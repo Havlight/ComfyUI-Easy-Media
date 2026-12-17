@@ -391,9 +391,9 @@ describe('TaskSegmentEditor', () => {
     )
 
     openSettings('Anchor settings')
-    expect(screen.getByRole('combobox', { name: 'Context noise' }).textContent).toContain('1 (default)')
+    expect(screen.getByRole('combobox', { name: 'Context noise' }).textContent).toContain('0.8 (default)')
     fireEvent.click(screen.getByRole('combobox', { name: 'Context noise' }))
-    expect(optionTexts()).toEqual(['Off', '0.6', '0.8', '1 (default)'])
+    expect(optionTexts()).toEqual(['Off', '0.6', '0.8 (default)', '1'])
     fireEvent.click(screen.getByRole('option', { name: 'Off' }))
     expect(onContentChange.mock.lastCall?.[0]).toStrictEqual({ anchor_noise: 0 })
     const attention = screen.getByRole('checkbox', { name: 'Keystone attention' })

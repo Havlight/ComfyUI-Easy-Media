@@ -15,9 +15,9 @@ import type {
  * Only values that differ from the defaults are stored.
  */
 export const ANCHOR_CONTINUITY_MODE: MultiTrackContinuityMode = 'context_anchor'
-/** Context Noise: 0 is off; 1 is the suite's default. */
+/** Context Noise: 0 is off; 0.8 is the suite's default. */
 export const ANCHOR_NOISE_OPTIONS = [0, 0.6, 0.8, 1] as const
-export const ANCHOR_DEFAULT_NOISE = 1
+export const ANCHOR_DEFAULT_NOISE = 0.8
 
 export type AnchorContent = Pick<MultiTrackSegmentContent, 'anchor_noise' | 'anchor_attention' | 'anchor_restart'>
 

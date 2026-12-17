@@ -46,3 +46,12 @@
 2. 一條 4 段以上的 Dual 鏈，確認二採與開頭片段正常。
 3. 看 log 的 `Keystone attention: balance x20 … the keystone gets a% -> b%`，確認在我們的 INT8 模型、Turbo LoRA、逐段 LoRA 下有作用。
 4. 說話的段落：重畫的 17 幀嘴型是否跟得上鎖住的聲音。
+
+## 2026-12-17 更新：跟上作者的新預設
+
+依據 roycho87/geiru_context_suite `a4a74cc`（1.1.43）與 roycho87/NerdNotes 測試 24–27。上面寫的數值是 2026-11-29 當時的。
+
+- **Keystone Attention 強度**：balance 20 改為 10（套件 1.1.27 起的預設）。作者 10 個場景各 20 段的量測，10 與 20 的亮度相當（−5.8% 對 −5.6%），5 略差，3 會滑掉。log 的字樣變成 `balance x10`。
+- **Context Noise 預設**：1 改為 0.8（套件 1.1.28 起的預設，作者沒有附測試）。`ANCHOR_METHOD` 仍是 3：沿用預設值的舊 Anchor 結果因設定值不同而顯示為需要重跑，明確選了 0.8 以外數值的段落不受影響。
+- **省顯存**：注意力最後一步的合成改成每 8192 個 token 一片，並直接寫進區塊的輸出，不再多一份整段大小的 float32 暫存。爆顯存時照原樣報錯並多一行說明，不攔下來重試（作者在 cudaMallocAsync 上重試會讓 ComfyUI 中止）。
+- **沒有搬**：flash 核心路徑（只有 Linux）、節點自己的 `head_chunks` 設定、H3 Streamed Blocks 相容、套件新增的工作流節點。

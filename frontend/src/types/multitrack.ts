@@ -90,7 +90,7 @@ export interface MultiTrackSegmentContent {
   drift_taper_floor?: number
   /** Drift only: keep the high-resolution stage on the plain schedule. Stored only when true. */
   drift_taper_low_only?: boolean
-  /** Anchor only: Context Noise on the first pass's held latents (0, 0.6, 0.8, 1). Absent means 1. */
+  /** Anchor only: Context Noise on the first pass's held latents (0, 0.6, 0.8, 1). Absent means 0.8. */
   anchor_noise?: number
   /** Anchor only: Keystone Attention. Stored only when false (off). */
   anchor_attention?: boolean

@@ -16,21 +16,23 @@ import { translate } from '@/lib/i18n'
 import type { MultiTrackSegmentContent } from '@/types/multitrack'
 
 describe('Anchor continuity settings', () => {
-  it('defaults to context noise 1 with Keystone Attention on', () => {
-    expect(getAnchorNoise({})).toBe(1)
+  it('defaults to context noise 0.8 with Keystone Attention on', () => {
+    expect(getAnchorNoise({})).toBe(0.8)
     expect(getAnchorNoise({ anchor_noise: 0 })).toBe(0)
-    expect(getAnchorNoise({ anchor_noise: 0.5 })).toBe(1)
+    expect(getAnchorNoise({ anchor_noise: 0.5 })).toBe(0.8)
     expect(getAnchorAttention({})).toBe(true)
     expect(getAnchorAttention({ anchor_attention: false })).toBe(false)
     expect(isAnchorCustomized({})).toBe(false)
     expect(isAnchorCustomized({ anchor_restart: true })).toBe(true)
-    expect(isAnchorCustomized({ anchor_noise: 0.8 })).toBe(true)
+    expect(isAnchorCustomized({ anchor_noise: 0.8 })).toBe(false)
+    expect(isAnchorCustomized({ anchor_noise: 1 })).toBe(true)
     expect(isAnchorCustomized({ anchor_attention: false })).toBe(true)
   })
 
   it('stores only values that differ from the defaults', () => {
     expect(anchorNoisePatch(0)).toStrictEqual({ anchor_noise: 0 })
-    expect(anchorNoisePatch(1)).toStrictEqual({ anchor_noise: undefined })
+    expect(anchorNoisePatch(0.8)).toStrictEqual({ anchor_noise: undefined })
+    expect(anchorNoisePatch(1)).toStrictEqual({ anchor_noise: 1 })
     expect(anchorNoisePatch(0.5)).toBeNull()
     expect(anchorAttentionPatch(false)).toStrictEqual({ anchor_attention: false })
     expect(anchorAttentionPatch(true)).toStrictEqual({ anchor_attention: undefined })
@@ -50,7 +52,7 @@ describe('Anchor continuity settings', () => {
     const anchor: MultiTrackSegmentContent = { media_type: 'none', continuity_mode: 'context_anchor' }
     expect(normalizeAnchorContent({ ...anchor, anchor_noise: 0, anchor_attention: false }))
       .toStrictEqual({ ...anchor, anchor_noise: 0, anchor_attention: false })
-    expect(normalizeAnchorContent({ ...anchor, anchor_noise: 1, anchor_attention: true, anchor_restart: false })).toStrictEqual(anchor)
+    expect(normalizeAnchorContent({ ...anchor, anchor_noise: 0.8, anchor_attention: true, anchor_restart: false })).toStrictEqual(anchor)
     expect(normalizeAnchorContent({ ...anchor, anchor_noise: 0.5 })).toStrictEqual(anchor)
     expect(normalizeAnchorContent({ ...anchor, continuity_mode: 'context_drift', anchor_noise: 0 }))
       .toStrictEqual({ ...anchor, continuity_mode: 'context_drift' })

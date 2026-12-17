@@ -15,9 +15,9 @@ from typing import Any, NamedTuple
 from .h3_native_timing import ANCHOR_MODE, CONTEXT_FRAMES, NativePlanError
 
 # Geiru Context Noise on the first pass: the share of the current noise the second held
-# latent gets. 0 is off; 1 is the suite's default.
+# latent gets. 0 is off; 0.8 is the suite's default (again since 1.1.28).
 ANCHOR_NOISE_CHOICES = (0.0, 0.6, 0.8, 1.0)
-DEFAULT_ANCHOR_NOISE = 1.0
+DEFAULT_ANCHOR_NOISE = 0.8
 # Geiru Keystone Attention: on in the suite's default setup for continuations.
 DEFAULT_ANCHOR_ATTENTION = True
 # Of the 39 overlap frames, Geiru Context's recommended 22 are held (latents 0-6) and the

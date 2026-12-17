@@ -34,8 +34,8 @@ def anchor_content(**extra):
 
 def test_settings_default_to_the_geiru_suites_default_setup():
     assert anchor_settings(anchor_content()) == DEFAULT_ANCHOR_SETTINGS
-    # Context Noise at 1 and Keystone Attention on, as in the suite's default workflow for continuations.
-    assert DEFAULT_ANCHOR_SETTINGS == (1.0, True, False)
+    # Context Noise at 0.8 and Keystone Attention on, as in the suite's default workflow for continuations.
+    assert DEFAULT_ANCHOR_SETTINGS == (0.8, True, False)
     assert anchor_settings(anchor_content(anchor_noise=0)).noise == 0.0
     assert anchor_settings(anchor_content(anchor_attention=False)).attention is False
     assert anchor_settings({"continuity_mode": "context_drift"}) is None
@@ -49,9 +49,9 @@ def test_settings_default_to_the_geiru_suites_default_setup():
 def test_every_anchor_task_carries_its_settings_and_method_in_the_saved_result_signature():
     plain = task_content_signature(anchor_content())
     # Results saved by an earlier method carry its version, so they are stale.
-    assert ANCHOR_METHOD == 3 and plain["anchor"] == [3, 1.0, True, False]
+    assert ANCHOR_METHOD == 3 and plain["anchor"] == [3, 0.8, True, False]
     assert task_content_signature(anchor_content(anchor_attention=True)) == plain
-    assert task_content_signature(anchor_content(anchor_attention=False))["anchor"] == [3, 1.0, False, False]
+    assert task_content_signature(anchor_content(anchor_attention=False))["anchor"] == [3, 0.8, False, False]
     assert task_content_signature(anchor_content(anchor_noise=0))["anchor"][1] == 0.0
     assert anchor_signature({"continuity_mode": "context"}) is None
     assert "anchor" not in task_content_signature({"task_mode": "default", "continuity_mode": "context_drift"})
@@ -218,7 +218,7 @@ def test_project_anchors_every_pass_with_the_matching_stage(monkeypatch, mode, o
     assert json.loads(graph[prepare]["inputs"]["plan_json"])["anchor_segment_id"] == "a"
     first = nodes[next(k for k in nodes if "first_pass" in k)]["inputs"]
     assert first["anchor"][1] == (5 if mode == "dual" else 4) and first["attention"] is True and first["freeze_audio"] is False
-    assert first["noise"] == 1.0
+    assert first["noise"] == 0.8
     if mode == "dual":
         # The refine locks the hi-res keystone with Keystone Attention too and gets no Context Noise.
         second = nodes[next(k for k in nodes if "second_pass" in k)]["inputs"]
@@ -246,11 +246,11 @@ def test_selflift_anchors_both_stages(monkeypatch):
     assert sampler["model"] == [first, 0] and sampler["latent_image"] == [first, 1]
     assert sampler["highres_model"] == [first, 2]
     assert "second_model" in anchors[first]["inputs"]
-    assert anchors[first]["inputs"]["anchor"][1] == 4 and anchors[first]["inputs"]["noise"] == 1.0
+    assert anchors[first]["inputs"]["anchor"][1] == 4 and anchors[first]["inputs"]["noise"] == 0.8
     # The low-resolution stage holds the low-resolution tail, with the low-resolution keystone and clean originals.
     low = graph[sampler["low_context_latent"][0]]
     assert low["class_type"] == "easy h3NativeAnchorLowContext" and low["inputs"]["anchor"][1] == 5
-    assert low["inputs"]["context_latent"][1] == 2 and low["inputs"]["noise"] == 1.0
+    assert low["inputs"]["context_latent"][1] == 2 and low["inputs"]["noise"] == 0.8
 
 
 def test_low_context_is_the_held_start_of_the_low_tail_with_the_low_keystone():
@@ -329,9 +329,9 @@ def test_project_holds_without_an_anchor_on_a_task_that_restarts_it(monkeypatch)
     inputs = native_inputs()
     _task_content(inputs).update(continuity_mode="context_anchor", anchor_restart=True, anchor_attention=False)
     node = next(iter(_anchor_nodes(module.EasyMultiTrackProject.execute(**inputs).expand).values()))
-    assert "anchor" not in node["inputs"] and node["inputs"]["noise"] == 1.0
+    assert "anchor" not in node["inputs"] and node["inputs"]["noise"] == 0.8
     # Keystone Attention means nothing on a task that is not anchored, so it does not mark it edited.
-    assert anchor_settings(_task_content(inputs)) == (1.0, True, True)
+    assert anchor_settings(_task_content(inputs)) == (0.8, True, True)
 
 
 class _Model:

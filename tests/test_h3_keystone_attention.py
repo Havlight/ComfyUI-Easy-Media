@@ -274,3 +274,41 @@ def test_keystone_attention_pauses_malloc_graph_for_cached_index_lifecycle(comfy
     assert topts[ka.KEY]["cache"] == {}
     # Paused for keystone_rows, for cached index allocation, and for finally cleanup.
     assert events == ["enter", "exit", "enter", "exit", "enter", "exit"]
+
+
+def test_the_default_balance_is_the_suites():
+    # geiru_context_suite 1.1.27: 10 held brightness as well as 20 over ten scenes (NerdNotes tests 24 and 27).
+    assert ka.KEYSTONE_BALANCE == 10.0
+
+
+@pytest.mark.parametrize("route,own", [("torch", None), ("own", _own)])
+def test_the_last_step_gives_the_same_result_in_slices_and_written_in_place(route, own, monkeypatch):
+    torch.manual_seed(11)
+    q, k, v = (torch.randn(1, 2, 10, 8) for _ in range(3))
+    key_index, context_index = torch.tensor([0, 1]), torch.tensor([5, 6, 7])
+    expected = _reweighted(q, k, v, key_index, context_index, 10.0)[0]
+    whole = ka.balanced_attention(q, k, v, key_index, context_index, 10.0, route, own)
+    # Slices shorter than the ten tokens, with a last one that is not full.
+    monkeypatch.setattr(ka, "BLEND_SLICE", 3)
+    sliced = ka.balanced_attention(q, k, v, key_index, context_index, 10.0, route, own)
+    assert torch.allclose(whole, expected, atol=1e-5) and torch.equal(sliced, whole)
+    # The block's forward hands over its output for these heads and gets nothing back.
+    into = torch.zeros(10, 16)
+    assert ka.balanced_attention(q, k, v, key_index, context_index, 10.0, route, own, into=into) is None
+    assert torch.equal(into, whole[0])
+
+
+def test_running_out_of_memory_is_passed_on_with_one_line_on_what_to_change(comfy, monkeypatch, caplog):
+    patched = ka.install_keystone_attention(_h3_model(), blocks=(31,))
+    held = _mask({0: 0.0, 1: 0.0, 2: 0.0})
+
+    def full(*args, **kwargs):
+        raise torch.OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr(ka, "balanced_attention", full)
+    with caplog.at_level("WARNING", logger="easy_media.h3_anchor"):
+        for _ in range(2):
+            with pytest.raises(torch.OutOfMemoryError):
+                _call(patched, 31, torch.randn(19, 32), held)
+    lines = [record.getMessage() for record in caplog.records if "out of memory in block 31" in record.getMessage()]
+    assert len(lines) == 1 and "1 of 4 heads" in lines[0] and "head_chunks" in lines[0]
