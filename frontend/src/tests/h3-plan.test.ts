@@ -151,14 +151,14 @@ describe('H3 plan files', () => {
 
     plan.tasks[0] = { ...plan.tasks[0], anchor: { noise: 0.6 } }
     plan.tasks[1] = { ...plan.tasks[1], anchor: { attention: false } }
-    plan.tasks.push({ seconds: 5, continuity: 'context_anchor', prompt: 'Run on', anchor: { restart: true, noise: 0.8 } })
+    plan.tasks.push({ seconds: 5, continuity: 'context_anchor', prompt: 'Run on', anchor: { restart: true, noise: 1 } })
     const result = importPlan(current, plan)
     expect(codes(result)).toEqual(['warning:1:anchor_ignored', 'warning:-:past_locked_audio', 'warning:3:timing_adjusted'])
     const [, t2, t3] = result.data!.tracks[0].segments
     // A plan's anchor sets every setting: what it leaves out goes back to the default.
     const settings = (content: typeof t2.content) => [content.anchor_noise, content.anchor_attention, content.anchor_restart]
     expect(settings(t2.content)).toEqual([undefined, false, undefined])
-    expect(settings(t3.content)).toEqual([0.8, undefined, true])
+    expect(settings(t3.content)).toEqual([1, undefined, true])
 
     plan.tasks[1] = { ...plan.tasks[1], anchor: 'default' }
     expect(settings(importPlan(current, plan).data!.tracks[0].segments[1].content)).toEqual([undefined, undefined, undefined])

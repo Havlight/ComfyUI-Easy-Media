@@ -1,9 +1,11 @@
 """Geiru Keystone Attention for Anchor continuity.
 
 Ported from roycho87/geiru_context_suite, keystone_attention.py at e959cf7 (GPL-3.0), with the
-suite's default settings fixed: balance 20 on the 13 lighting blocks, taken from the carried
+suite's default settings fixed: balance 10 on the 13 lighting blocks, taken from the carried
 context. The node's other choices (custom blocks, taking from every part of the attention, a
 latent tacked onto the back of the video) are left out; the attention code is the suite's.
+The default balance and the lower-memory last step follow the suite at a4a74cc (1.1.43); its
+flash-kernel route, H3 Streamed Blocks support and head_chunks setting are not ported.
 
 Every token's attention adds up to 100%: prompt, reference pictures, audio, the new frames,
 the carried context (the frames held from the previous task) and the keystone (the anchor's
@@ -43,8 +45,11 @@ def _pause_malloc_graph() -> Any:
 
 KEY = "easy_media_h3_keystone_attention"
 # A weight on the keystone: each keystone token counts this many times when the shared part is
-# divided. 20 ends up as about 4x the keystone's normal attention.
-KEYSTONE_BALANCE = 20.0
+# divided. The suite's default since 1.1.27: over ten scenes of 20 clips, 10 held brightness as
+# well as 20, and the keystone's share levels off near 10 (roycho87/NerdNotes, tests 24 and 27).
+KEYSTONE_BALANCE = 10.0
+# Tokens per slice in the last step of the balance, which keeps its float32 temporaries small.
+BLEND_SLICE = 8192
 # The blocks found to carry brightness on H3 (roycho87/NerdNotes, tests 19 to 21).
 LIGHTING_BLOCKS = (31, 32, 33, 36, 37, 38, 39, 40, 41, 42, 43, 44, 47)
 
@@ -85,6 +90,10 @@ def _under_sparse(override: Any) -> tuple[bool, Any]:
     return True, under
 
 
+def _is_oom(error: BaseException) -> bool:
+    return isinstance(error, torch.OutOfMemoryError) or "out of memory" in str(error).lower()
+
+
 def _try(name: str, what: str, fn: Callable[[], Any]) -> Any:
     """Run one way of doing the balanced attention. The first time it fails it is switched off
     (and the next way is used); once it has worked, a later error is a real one and is raised."""
@@ -93,8 +102,7 @@ def _try(name: str, what: str, fn: Callable[[], Any]) -> Any:
     try:
         result = fn()
     except Exception as error:
-        oom = isinstance(error, torch.OutOfMemoryError) or "out of memory" in str(error).lower()
-        if _WORKS[name] or oom:  # Running out of memory says nothing about whether this way works.
+        if _WORKS[name] or _is_oom(error):  # Running out of memory says nothing about whether this way works.
             raise
         _WORKS[name] = False
         LOGGER.warning("Keystone attention: %s does not work here (%s); using the next way (slower) "
@@ -144,20 +152,40 @@ def shift_to_keystone(out: torch.Tensor, key_out: torch.Tensor, context_out: tor
 
     ``out`` is the normal attention output, ``key_out`` and ``context_out`` the outputs of attention
     over only the keystone keys and only the context keys, and the shares each token's attention on
-    them. Returns the corrected output and the keystone's new share.
+    them; all are [B, H, T, ...]. ``out`` is corrected in place, in slices of tokens so the float32
+    temporaries stay slice-sized on long tasks. Returns it and the keystone's new share.
     """
     shared = key_share + context_share
     weighted = balance * key_share + context_share
     new_key_share = torch.where(weighted > 1e-12, shared * balance * key_share / weighted.clamp_min(1e-12), key_share)
     delta = new_key_share - key_share  # The keystone gains delta, the context loses it.
-    return (out.float() + delta * (key_out.float() - context_out.float())).to(out.dtype), new_key_share
+    for start in range(0, out.shape[2], BLEND_SLICE):
+        part = slice(start, start + BLEND_SLICE)
+        moved = key_out[:, :, part].float()
+        moved.sub_(context_out[:, :, part].float()).mul_(delta[:, :, part]).add_(out[:, :, part].float())
+        out[:, :, part] = moved.to(out.dtype)
+        del moved
+    return out, new_key_share
+
+
+def _flat(out: torch.Tensor, into: torch.Tensor | None = None) -> torch.Tensor | None:
+    """[B, H, T, D] -> [B, T, H * D]. With ``into`` (the block's output for these heads, [T, H * D])
+    it is written there in slices of tokens instead, so no second full-size copy is made."""
+    batch, heads, tokens, d = out.shape
+    if into is None:
+        return out.transpose(1, 2).reshape(batch, tokens, heads * d)
+    for start in range(0, tokens, BLEND_SLICE):
+        into[start:start + BLEND_SLICE] = out[0, :, start:start + BLEND_SLICE].transpose(0, 1).reshape(-1, heads * d)
+    return None
 
 
 def balanced_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, key_index: torch.Tensor,
                        context_index: torch.Tensor, balance: float, route: str = "torch",
                        own: Callable[..., torch.Tensor] | None = None,
-                       note: Callable[[torch.Tensor, torch.Tensor, torch.Tensor], None] | None = None) -> torch.Tensor:
-    """The balanced attention for one group of heads: q, k, v are [1, H, T, D]; returns [1, T, H * D].
+                       note: Callable[[torch.Tensor, torch.Tensor, torch.Tensor], None] | None = None,
+                       into: torch.Tensor | None = None) -> torch.Tensor | None:
+    """The balanced attention for one group of heads: q, k, v are [1, H, T, D]; returns [1, T, H * D],
+    or writes it into ``into`` ([T, H * D]) and returns None.
 
     It needs the normal output, each token's keystone and context share, and what the keystone and
     the context each contribute. The ways, fastest that fits first:
@@ -219,7 +247,7 @@ def balanced_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, key_in
     out, new_key_share = shift_to_keystone(out, key_out, context_out, key_share, context_share, balance)
     if note is not None:
         note(key_share, new_key_share, context_share)
-    return out.transpose(1, 2).reshape(batch, tokens, heads * d)
+    return _flat(out, into)
 
 
 def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balance: float = KEYSTONE_BALANCE,
@@ -244,7 +272,7 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
     if chosen[-1] >= len(h3_blocks):
         raise ValueError(f"easy h3 anchor: Keystone Attention runs on blocks up to {chosen[-1]}; "
                          f"this model has {len(h3_blocks)}")
-    noted = {"shares": False, "sparse": False, "layout": False}
+    noted = {"shares": False, "sparse": False, "layout": False, "memory": False}
 
     def indices(topts: dict[str, Any], seq_len: int, device: Any) -> tuple[torch.Tensor, torch.Tensor] | None:
         state = topts.get(KEY)
@@ -432,9 +460,21 @@ def install_keystone_attention(model: Any, slots: tuple[int, ...] = (0,), balanc
             first = 0
             for size in [self.heads // groups + (1 if index < self.heads % groups else 0) for index in range(groups)]:
                 last = first + size
-                part = balanced_attention(q[:, first:last], k[:, first:last], v[:, first:last], key_index,
-                                          context_index, balance, route, own, note_shares(block))
-                out[:, first * self.head_dim:last * self.head_dim] = part.squeeze(0)
+                try:
+                    balanced_attention(q[:, first:last], k[:, first:last], v[:, first:last], key_index,
+                                       context_index, balance, route, own, note_shares(block),
+                                       into=out[:, first * self.head_dim:last * self.head_dim])
+                except Exception as error:
+                    # Passed on as it is: carrying on after it aborted ComfyUI on PyTorch's
+                    # cudaMallocAsync allocator (geiru_context_suite 1.1.23).
+                    if _is_oom(error) and not noted["memory"]:
+                        noted["memory"] = True
+                        LOGGER.warning(
+                            "Keystone attention: out of memory in block %d with %d of %d heads at a time. Use a "
+                            "smaller size or a shorter task, raise head_chunks on a MiniMax H3 Low VRAM Attention "
+                            "node in front of the Project, or turn Keystone attention off in the Anchor settings",
+                            block, size, self.heads)
+                    raise
                 first = last
             del q, k, v
             return self.out_proj(out)

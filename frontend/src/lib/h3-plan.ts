@@ -120,7 +120,7 @@ export type H3PlanSeam = 'soft' | 'clean' | { taper?: number; floor?: number; lo
 
 /**
  * The Anchor settings. Agents pick "default" (the anchor's keystone in the first latent with
- * Keystone Attention, context noise 1) or "restart" (the task is the anchor of the Anchor tasks
+ * Keystone Attention, context noise 0.8) or "restart" (the task is the anchor of the Anchor tasks
  * after it); other settings export as an object. A restart is not anchored, so only its context
  * noise can go with it.
  */

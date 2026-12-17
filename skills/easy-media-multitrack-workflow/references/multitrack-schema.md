@@ -127,7 +127,7 @@ custom 示例：
 - `task_mode`: `default`、`l2v`、`ref`、`edit`、`passthrough`。
 - `continuity_mode`: `shot`（独立镜头，首段固定为 `shot`）、`context`（普通上下文衔接）、`context_drift`（上下文漂移控制）或 `context_anchor`（上下文锚定）；其他值会被拒绝。
 - `drift_taper_steps`（可选，0–12 的整数，默认 4）、`drift_taper_floor`（可选，0–1，默认 0）与 `drift_taper_low_only`（可选布尔值，默认 false）：仅对 `context_drift` 生效，调整衔接处的渐变；4 步、权重 0 即原本的漂移控制，0 步为不渐变。保持默认值时删除字段；用户没有要求时不要添加。
-- `anchor_noise`（可选，0、0.6、0.8 或 1，默认 1）、`anchor_attention`（可选布尔值，默认 true）与 `anchor_restart`（可选布尔值，默认 false）：仅对 `context_anchor` 生效，见 [plan-file.md](plan-file.md) 的 `anchor`。保持默认值时删除字段；用户没有要求时不要添加。
+- `anchor_noise`（可选，0、0.6、0.8 或 1，默认 0.8）、`anchor_attention`（可选布尔值，默认 true）与 `anchor_restart`（可选布尔值，默认 false）：仅对 `context_anchor` 生效，见 [plan-file.md](plan-file.md) 的 `anchor`。保持默认值时删除字段；用户没有要求时不要添加。
 - `ref_image_size`: `match` 或 `max`。
 - `images` 最多 9 张；`ref`／`edit` 按列表顺序对应 `<Picture N>`，`default`／`l2v` 仅实际生效的首尾帧对应 `<Picture N>`（接续段略过首帧，见 [writing.md](writing.md)）。
 - 编辑已有任务时保留未要求改变的 `system_prompt`、prompt variant、连续性和参考图策略。
