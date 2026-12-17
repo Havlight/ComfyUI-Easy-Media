@@ -138,10 +138,11 @@ easy-media-multitrack-workflow/
 │   ├── camera.md
 │   ├── continuity-values.md
 │   ├── craft.md
+│   ├── motion-transfer.md
 │   ├── multitrack-schema.md
 │   ├── execution-api.md
 │   ├── modules/
-│   │   ├── 2d-anime.md
+│   │   ├── style-2d-anime.md
 │   │   └── type-nsfw.md
 │   ├── optional/
 │   │   ├── A-nsfw-sluttygirl-focus.md

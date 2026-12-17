@@ -26,7 +26,7 @@ description: "Plan, build and run ComfyUI Easy Media MultiTrack (MiniMax H3) vid
 
 ## 选路线
 
-1. **分页 + 规划文件（默认）**：任务、秒数、提示词、参考素材、时间轴上的歌曲或影片、片段 LoRA、专案名称、从第几段跑，以及用户要求的 Project 与 Editor 设置。规划格式见 [references/plan-file.md](references/plan-file.md)，分段与提示词写法见 [references/writing.md](references/writing.md)（通用写法 [references/craft.md](references/craft.md)、拍摄模式与运镜 [references/camera.md](references/camera.md)，画风与影片类型的模块在 `references/modules/`），读分页、套用、执行、等待与纪录见 [references/automation.md](references/automation.md)。
+1. **分页 + 规划文件（默认）**：任务、秒数、提示词、参考素材、时间轴上的歌曲或影片、片段 LoRA、专案名称、从第几段跑，以及用户要求的 Project 与 Editor 设置。规划格式见 [references/plan-file.md](references/plan-file.md)，分段与提示词写法见 [references/writing.md](references/writing.md)（通用写法 [references/craft.md](references/craft.md)、拍摄模式与运镜 [references/camera.md](references/camera.md)，画风与影片类型的模块在 `references/modules/`）；**动作转移／人物替换**另读 [references/motion-transfer.md](references/motion-transfer.md)；读分页、套用、执行、等待与纪录见 [references/automation.md](references/automation.md)。
 2. **直接改工作流文件**：用户要求修改某个工作流文件，或要做字幕、loader／attention 替换时。按下方「直接改工作流文件」。
 
 ## 自动循环
@@ -49,8 +49,8 @@ description: "Plan, build and run ComfyUI Easy Media MultiTrack (MiniMax H3) vid
 - **跑哪些段**：`status` 来自 Project 自己的检查：`saved` 表示已存结果跟目前内容相符，`edited`（内容改过）、`parent_changed`（接着的前一段改过或换了版本）、`missing`（没有结果）都要跑。`apply` 默认从第一个要跑的段落一直跑到最后。只改了一小段时自己设范围，例如只重跑第 3 段用 `--start 3 --count 1`；范围外还有要跑的段落时 `apply` 会警告。
 - **分辨率**：用户要求才改，用 `--set editor.resolution=…` 加对应的子设置（选哪种写法见 [references/multitrack-schema.md](references/multitrack-schema.md)「动态分辨率」）。改之前先告诉用户：已存结果的尺寸会对不上，接续的段落要重跑。`status` 只比内容，改了分辨率或采样方式（single、dual、selflift）后旧段落仍是 `saved`；整支要换就 `--start 1`。只跑后面几段时，Project 在生成前检查接续的前一段：开了 `allow_vae_fallback` 就从那段的影片重建接续，没开就报错 `VAE_FALLBACK_REQUIRED`；但 `context_anchor` 还需要同尺寸／同阶段的锚点段，`allow_vae_fallback` 不会从影片重建锚点，对不上时会报 `ANCHOR_SOURCE`。遇到这类报错时告诉用户，由用户选从锚点段（或第 1 段）起跑、在当前段标 `"anchor": "restart"` 重新起锚，或开 fallback（非锚定接续）。模型、步数变了不影响接续。
 - **参考影片（大致模仿动作、走路姿态等）**：视频放在不锁定的视频轨，跟它重叠的任务各自参考自己那一段（从任务开头到下一个任务开头），不用自己剪；片段用 `until` 结束，不要原声就设轨道 `"muted": true`（画面照样参考）。这些任务用 `ref`，可以接续，镜头不用切，但动作只会大致相像。
-- **照着影片的动作，又要镜头不切**：两者不能兼得，先说明取舍让用户选：锁定（动作对得准，但第一个锁定的任务是新镜头，接缝可能看起来像切镜）或不锁定（镜头连续，动作大致相像）。用了不锁定时，交付时也说明。
-- **锁定视频（主体或局部替换、动作要对准时间）**：视频放在视频轨并设 `audio_locked: true`，画面时间线照它走；未另锁音频时沿用视频原声，另有锁定音频轨时优先用它的音频。只要参考原声、不要输出时，影片轨加 `"soundtrack": "reference"`，原声成为参考 `<Audio N>`，提示词写成参考关系，并写明成品要听到什么（新生成的音乐，或只有环境声）。被锁定的任务用 `ref` 或 `edit`；视频要盖满这些任务，写法见 [references/plan-file.md](references/plan-file.md)「时间轴影音轨」最后一段，盖不满时 `apply` 报错，分页不变。用户没给片段长度时按连续 10 秒拆分，末段用剩余时长。
+- **照着影片的动作，又要镜头不切**：两者不能兼得，先说明取舍让用户选：锁定（送入精确时间窗的来源视频，但第一个锁定的任务是新镜头，接缝可能看起来像切镜）或不锁定（镜头连续，动作大致相像）。用了不锁定时，交付时也说明。
+- **锁定视频（主体或局部替换、动作转移，完整指引见 [references/motion-transfer.md](references/motion-transfer.md)）**：视频放在视频轨并设 `audio_locked: true`，把对应时间窗的来源视频送入 `<Video 1>`（注意：这是**素材时间对齐**，不代表模型一定逐帧同步动作，需更紧时序时另配 TARA-H3）；未另锁音频时沿用视频原声，另有锁定音频轨时优先用它的音频。只要参考原声、不要输出时，影片轨加 `"soundtrack": "reference"`，原声成为参考 `<Audio N>`，提示词写成参考关系，并写明成品要听到什么（新生成的音乐，或只有环境声）。被锁定的任务依是否直接编辑原片选 `edit` 或 `ref`；视频要盖满这些任务，写法见 [references/plan-file.md](references/plan-file.md)「时间轴影音轨」最后一段，盖不满时 `apply` 报错，分页不变。用户没给片段长度时按连续 10 秒拆分，末段用剩余时长（若所用 LoRA 在 `loras.md` 另有建议片长，优先照 `loras.md`）。
 - **主音频／影片原声**：需要原样沿用并驱动节奏（MV、歌词视频、旁白）时，在那条音频或视频轨设 `audio_locked: true`。同类型最多锁一条；音频与视频可各锁一条，并存时音频优先，视频继续约束画面。主音频不只一个候选时先问用户。
 - **接续**：换场景用 `shot`，接着上一段用 `context_anchor`（锚定：接缝顺，长镜头逐段的颜色与纹理偏移比 `context_drift` 小），设置见 [references/plan-file.md](references/plan-file.md) 的 `anchor`。以下改用 `context_drift`：被锁定视频的任务（见「锁定视频」）、用户要求时；`context` 只在用户要求时用。`context_drift` 默认 `seam: "soft"`，用户要求接缝贴紧上一段时用 `"clean"`。锚定的长镜头里，场景在这段换掉或一路在变的段落标 `"anchor": "restart"`；新场景会持续好几段时，第一个完整呈现新场景的段也标上。`seam` 与 `anchor` 只用名称；用户给了具体数值才照 [references/continuity-values.md](references/continuity-values.md) 写，不要自己试数值。用户说固定机位的锚定段落逐段变暗时，告诉用户可以关掉上下文噪声（Editor 锚定设置的「上下文噪声」），用户同意才写 `{"noise": 0}`。
 - **首帧、尾帧图**：会缩放成影片画面的大小，首帧直接拉伸、尾帧等比裁切。图的比例跟影片不同时，另存一份裁成相同比例的副本再用，不改用户的原档。

@@ -816,11 +816,11 @@ def test_brief_validation_requires_brief_only_for_new_prompted_tasks_and_validat
     assert "brief" not in stripped and brief == {}
 
     stripped, brief = plan_mod.validate_and_strip_brief(
-        {**new_prompted, "brief": {"camera_mode": "follow_source", "modules": ["2d-anime.md"], "optional": ["lighting"]}},
+        {**new_prompted, "brief": {"camera_mode": "follow_source", "modules": ["style-2d-anime.md"], "optional": ["lighting"]}},
         set(),
     )
     assert "brief" not in stripped
-    assert brief == {"camera_mode": "follow_source", "modules": ["2d-anime"], "optional": ["lighting"]}
+    assert brief == {"camera_mode": "follow_source", "modules": ["style-2d-anime"], "optional": ["lighting"]}
 
     for bad_brief, pattern in (
         ("not-an-object", "JSON object"),
