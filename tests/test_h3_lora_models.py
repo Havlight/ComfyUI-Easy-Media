@@ -130,3 +130,12 @@ def test_unsupported_adapters_fail_before_sampling(adapter, core_stubs, slot, va
     loaded["linear.weight"].weights = values
     with pytest.raises(ValueError, match=match):
         adapter.validated_patches(model, weights, "a")
+
+
+def test_quantized_parameter_uses_logical_named_parameter_shape(adapter, core_stubs):
+    model, loaded, weights = core_stubs
+    # Packed quantized weights (e.g. W6) expose packed storage shapes in state_dict(),
+    # while named_parameters() carries the logical 2D (out, in) shape LoRA checks against.
+    model.model.state_dict = lambda: {"linear.weight": torch.zeros(9, dtype=torch.uint8)}
+    model.model.named_parameters = lambda: [("linear.weight", torch.zeros(4, 3))]
+    assert adapter.validated_patches(model, weights, "w6") == loaded

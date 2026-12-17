@@ -141,6 +141,7 @@ def validated_patches(model: Any, weights: dict[str, Any], label: str) -> dict[s
         patches = comfy.lora.load_lora(converted, mapping, log_missing=False)
         if not patches:
             raise SegmentLoraError("no matching MODEL patches")
+        params = dict(model.model.named_parameters()) if hasattr(model.model, "named_parameters") else {}
         shapes = model.model.state_dict()
         consumed: set[str] = set()
         for target, adapter in patches.items():
@@ -152,7 +153,7 @@ def validated_patches(model: Any, weights: dict[str, Any], label: str) -> dict[s
             up, down, alpha, mid, dora, reshape = values
             if mid is not None or dora is not None or reshape is not None:
                 raise SegmentLoraError(f"mid/DoRA/reshape adapters are not yet verified ({target})")
-            expected = tuple(shapes[target].shape)
+            expected = tuple(params.get(target, shapes[target]).shape)
             if (len(expected) != 2 or up.ndim != 2 or down.ndim != 2
                     or up.shape[1] != down.shape[0] or down.shape[0] < 1
                     or (up.shape[0], down.shape[1]) != expected):
